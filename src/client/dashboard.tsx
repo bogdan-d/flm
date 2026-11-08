@@ -78,7 +78,7 @@ function Dashboard() {
         <button className="primary" type="submit" disabled={locked || models === null}>Start server</button>
         <button type="button" disabled={busy || !connected || !running || state?.phase === "stopping"} onClick={() => void act("/api/stop")}>Stop</button>
       </form>
-      <p className="note">Balanced power · loopback only · original image resolution. Preload is not a model lock; API requests can switch models.</p>
+      <p className="note">Loopback only · original image resolution. Preload is not a model lock; API requests can switch models.</p>
       <p className="note">Context applies to every model loaded by this server. Choose "Model default" for models with different limits.</p>
       <p className="note">{state && `Model storage: ${state.modelPath}`}</p>
       {error && <p role="alert">{error}</p>}

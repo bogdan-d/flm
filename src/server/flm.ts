@@ -122,7 +122,7 @@ export class FlmServer {
       this.preload = options.model || null;
       this.contextLength = options.contextLength;
       this.command = [...this.executable, "serve", ...(options.model ? [options.model] : []),
-        "--host", "127.0.0.1", "--port", String(this.port), "--pmode", "balanced",
+        "--host", "127.0.0.1", "--port", String(this.port),
         "--img-pre-resize", "0", "--cors", "0",
         ...(options.contextLength === null ? [] : ["--ctx-len", String(options.contextLength)])];
       this.logs = "";

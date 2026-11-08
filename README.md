@@ -12,7 +12,7 @@ bun run start
 
 Open **http://127.0.0.1:9098**. Choose a downloaded model to preload, or leave **No preload** selected to load the model named by the first API request. Choose the context allowance and click **Start server**. Logs refresh every second, with an optional auto-follow view. **Stop** terminates only the FLM process started by this dashboard.
 
-The default settings match the Pi example: 256K context, balanced NPU power, original image resolution, CORS disabled, and the API at `http://127.0.0.1:52625/v1`. The context override applies to every model subsequently loaded, so use **Model default** for models with different limits. Match Pi's `contextWindow` to the actual server allowance. Preloading does not lock the server to that model; API requests can switch models.
+The default settings match the Pi example: 256K context, original image resolution, CORS disabled, and the API at `http://127.0.0.1:52625/v1`. The context override applies to every model subsequently loaded, so use **Model default** for models with different limits. Match Pi's `contextWindow` to the actual server allowance. Preloading does not lock the server to that model; API requests can switch models.
 
 The preload selector shows installed conversational models. Use **Refresh models** after a download. The model storage root is inherited from `FLM_MODEL_PATH`, falling back to `~/models/flm`. FLM stores weights under its `models/` subdirectory. Native-audio conversational models remain eligible for preload; standalone Whisper and embedding models are separate types.
 
@@ -27,6 +27,17 @@ To choose a different dashboard port:
 ```bash
 env DASHBOARD_PORT=9097 bun run start
 ```
+
+## NPU power mode
+
+On Linux, FLM's `--pmode` option is validated but ignored: FLM 1.0.12 applies it only on Windows, by running `xrt-smi`. The dashboard therefore does not pass it. Set the NPU power mode yourself with XRT, which needs root:
+
+```bash
+sudo xrt-smi configure --pmode turbo    # default, powersaver, balanced, performance or turbo
+xrt-smi examine -r platform             # shows the current Power Mode
+```
+
+The setting applies to the whole NPU, not to one FLM process. Whether it survives a reboot or driver reload has not been checked; confirm it with `xrt-smi examine`. Measured on 2026-11-08 with `qwen3.5:9b`, an 18-token prompt, and 256 generated tokens, Turbo decoded at 9.64 tok/s versus 9.62 tok/s in Default mode, so it made no practical difference there.
 
 ## Model catalog and downloads
 
@@ -67,7 +78,7 @@ Open **`/model` in Pi** after syncing to reload the config and select an FLM mod
 Start the native FLM server:
 
 ```bash
-flm serve qwen3.6-moe:35b-a3b --host 127.0.0.1 --port 52625 --pmode balanced --ctx-len 262144 --img-pre-resize 0 --cors 0
+flm serve qwen3.6-moe:35b-a3b --host 127.0.0.1 --port 52625 --ctx-len 262144 --img-pre-resize 0 --cors 0
 ```
 
 Merge `providers.flm` from [examples/pi-models.example.json](examples/pi-models.example.json) into `~/.pi/agent/models.json`, preserving existing providers. Open `/model` in Pi to reload the file and select FLM. The API key is a placeholder; the server does not require authentication.
