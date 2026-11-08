@@ -13,6 +13,7 @@ export type CatalogModel = {
   thinkingToggleable: boolean | null;
   downloadBytes: number | null;
   fileCount: number;
+  baseModel: { tag: string; installed: boolean } | null;
   sourceUrl: string | null;
   configUrl: string | null;
 };
@@ -37,9 +38,11 @@ function huggingFaceUrl(value: unknown): URL | null {
 }
 
 // File totals describe the packaged FLM metadata, not peak RAM or a live upstream quote.
+// Two-package tags (FLM 1.0.12 DFlash) reuse a base model's package, so a missing base counts toward the download.
 export function parseCatalog(value: unknown, fileInfo: unknown): CatalogModel[] {
   if (!record(value) || !Array.isArray(value.models)) throw new Error("Unexpected output from flm list --json.");
-  return value.models.map((item: unknown) => {
+  const baseTags = new Map<string, string>();
+  const models: CatalogModel[] = value.models.map((item: unknown) => {
     if (!record(item) || typeof item.model !== "string" || !/^[a-zA-Z0-9][a-zA-Z0-9._:-]*$/.test(item.model) ||
         typeof item.installed !== "boolean" || !positive(item.default_context_length)) throw new Error("Invalid model entry from FLM.");
     const details = record(item.details) ? item.details : {};
@@ -58,6 +61,7 @@ export function parseCatalog(value: unknown, fileInfo: unknown): CatalogModel[] 
     const fileUrl = huggingFaceUrl(item.file_url);
     const match = fileUrl?.pathname.match(/^\/api\/models\/([^/]+\/[^/]+)\/tree\/(.+)$/);
     const configUrl = match ? `https://huggingface.co/${match[1]}/resolve/${match[2]}/config.json` : null;
+    if (typeof item.base_model === "string") baseTags.set(item.model, item.base_model);
     const sourceRepo = huggingFaceUrl(item.url)?.pathname.match(/^\/([^/]+\/[^/]+)(?:\/|$)/)?.[1] ?? match?.[1];
     return {
       tag: item.model, installed: item.installed, kind, defaultContext: item.default_context_length,
@@ -65,14 +69,23 @@ export function parseCatalog(value: unknown, fileInfo: unknown): CatalogModel[] 
       minimumVersion: text(item.flm_min_version), capabilities: [...capabilities],
       thinkingToggleable: typeof details.think_toggleable === "boolean" ? details.think_toggleable : null,
       downloadBytes: files.length && files.every(file => sizes.has(file)) ? files.reduce((total, file) => total + (sizes.get(file) ?? 0), 0) : null,
-      fileCount: files.length, sourceUrl: sourceRepo ? `https://huggingface.co/${sourceRepo}` : null, configUrl,
+      fileCount: files.length, baseModel: null, sourceUrl: sourceRepo ? `https://huggingface.co/${sourceRepo}` : null, configUrl,
     };
+  });
+  const byTag = new Map(models.map(model => [model.tag, model]));
+  return models.map(model => {
+    const tag = baseTags.get(model.tag);
+    if (tag === undefined) return model;
+    const base = byTag.get(tag);
+    if (base?.installed) return { ...model, baseModel: { tag, installed: true } };
+    return { ...model, baseModel: { tag, installed: false }, fileCount: model.fileCount + (base?.fileCount ?? 0),
+      downloadBytes: model.downloadBytes === null || base?.downloadBytes == null ? null : model.downloadBytes + base.downloadBytes };
   });
 }
 
-const fixedContexts = new Set(["hy-mt2-flash:1.8b", "qwen3vl-flash:4b", "gemma4e-flash:e2b", "gemma4e-flash:e4b"]);
+// FLM documents Flash models as single-turn with a fixed 1k context, whatever their shared base config advertises.
 export function contextDetails(model: CatalogModel, config: unknown): ContextDetails {
-  if (fixedContexts.has(model.tag)) return { tokens: 1024, kind: "fixed", source: "https://fastflowlm.com/docs/models/",
+  if (model.capabilities.includes("single-turn") && model.defaultContext === 1024) return { tokens: 1024, kind: "fixed", source: "https://fastflowlm.com/docs/models/",
     note: "Documented Flash runtime limit: fixed 1,024-token, single-turn context. The base model configuration can advertise more." };
   const root = record(config) ? config : {};
   const language = record(root.text_config) ? root.text_config : root;

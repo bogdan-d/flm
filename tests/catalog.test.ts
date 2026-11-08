@@ -22,13 +22,24 @@ test("keeps context default separate from maximum and never presents partial fil
 
 test("a Flash runtime cap overrides its shared base model config without capping unrelated single-turn models", () => {
   const [flash, other] = parseCatalog({ models: [
-    { ...qwen, model: "qwen3vl-flash:4b", default_context_length: 1024, label: ["vision", "single-turn"] },
+    { ...qwen, model: "qwen3.5-flash:2b", default_context_length: 1024, label: ["single-turn"] },
     { ...qwen, model: "future-single-turn:4b", label: ["single-turn"] },
   ] }, null);
   if (!flash || !other) throw new Error("Missing models");
   expect(contextDetails(flash, { max_position_embeddings: 262144 }).tokens).toBe(1024);
   expect(contextDetails(flash, {}).kind).toBe("fixed");
   expect(contextDetails(other, { max_position_embeddings: 32768 }).tokens).toBe(32768);
+});
+
+test("a two-package tag counts its base model only while the base is missing", () => {
+  const info = { [qwen.model]: [{ path: "model.q4nx", size: 20 }, { path: "config.json", size: 1 }],
+    "qwen3.6-dflash:35b": [{ path: "config.json", size: 1 }, { path: "dflash_weight.q4nx", size: 3 }] };
+  const draft = { ...qwen, model: "qwen3.6-dflash:35b", base_model: qwen.model, files: ["config.json", "dflash_weight.q4nx"] };
+  const [, missing] = parseCatalog({ models: [qwen, draft] }, info);
+  expect(missing).toMatchObject({ downloadBytes: 25, fileCount: 4, baseModel: { tag: qwen.model, installed: false } });
+  const [, present] = parseCatalog({ models: [{ ...qwen, installed: true }, draft] }, info);
+  expect(present).toMatchObject({ downloadBytes: 4, fileCount: 2, baseModel: { tag: qwen.model, installed: true } });
+  expect(parseCatalog({ models: [draft] }, info)[0]?.downloadBytes).toBeNull();
 });
 
 test("native audio does not exclude Gemma from chat preload while auxiliary models stay separate", () => {

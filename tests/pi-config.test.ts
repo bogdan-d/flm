@@ -30,7 +30,7 @@ test("exports downloaded chat models only, with per-model inputs, thinking, and 
   const catalog = parseCatalog({ models: [
     entry,
     { ...entry, model: "qwen3.5:9b", vlm: true, details: { think: true, think_toggleable: false } },
-    { ...entry, model: "qwen3vl-flash:4b", vlm: true, details: {}, label: ["single-turn"] },
+    { ...entry, model: "qwen3vl-flash:4b", default_context_length: 1024, vlm: true, details: {}, label: ["single-turn"] },
     { ...entry, model: "missing:1b", installed: false },
     { ...entry, model: "whisper-v3:turbo", details: { family: "whisper-v3" } },
     { ...entry, model: "embed-gemma:300m", label: ["embeddings"] },

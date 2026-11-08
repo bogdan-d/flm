@@ -31,6 +31,7 @@ export function ModelDetails({ model, inspection, onClose }: { model: CatalogMod
     ["Family", model.family ?? "Unknown"], ["Parameters", model.parameters ?? "Unknown"], ["Quantization", model.quantization ?? "Unknown"],
     ["Backend", model.backend ?? "Unknown"], ["Minimum FLM", model.minimumVersion ?? "Unknown"],
     ["Packaged download total", `${bytes(model.downloadBytes)} across ${model.fileCount} files`],
+    ...(model.baseModel ? [["Base model", `${model.baseModel.tag} (${model.baseModel.installed ? "installed" : "not installed; included in download total"})`]] : []),
     ["Default context", tokens(model.defaultContext)], ["Context ceiling", contextLabel(inspection)],
     ["Thinking toggle", model.thinkingToggleable === null ? "Not specified" : model.thinkingToggleable ? "Supported" : "Not toggleable according to catalog"],
     ["Capabilities", model.capabilities.map(value => capabilityNames[value] ?? value).join(", ") || "Text chat; no additional capabilities advertised"],

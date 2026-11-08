@@ -2,7 +2,7 @@ import { lstat, mkdir, open, rename, unlink } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { ControlError, type FlmServer } from "./flm.ts";
-import { contextDetails, type CatalogModel } from "./model-catalog.ts";
+import type { CatalogModel } from "./model-catalog.ts";
 
 export type PiConfigPreview = { path: string; models: string[]; token: string };
 export type PiConfigResult = { path: string; models: string[]; backupPath: string | null };
@@ -21,10 +21,8 @@ export function buildPiProvider(models: CatalogModel[], apiUrl: string, contextL
     baseUrl: apiUrl, api: "openai-completions", apiKey: "flm",
     compat: { supportsStore: false, supportsDeveloperRole: false, supportsReasoningEffort: false, maxTokensField: "max_tokens" },
     models: installed.map(model => {
-      const fixed = contextDetails(model, null);
-      // Catalog defaults are conservative; config ceilings alone do not prove FLM runtime support.
-      const contextWindow = Math.min(model.defaultContext, contextLength ?? model.defaultContext,
-        fixed.kind === "fixed" ? fixed.tokens ?? model.defaultContext : Infinity);
+      // Catalog defaults are conservative, and already 1k for fixed-context Flash models; config ceilings alone do not prove FLM runtime support.
+      const contextWindow = Math.min(model.defaultContext, contextLength ?? model.defaultContext);
       return {
         id: model.tag, name: `${model.tag} · FLM NPU`,
         reasoning: model.capabilities.includes("reasoning") || model.thinkingToggleable === true,

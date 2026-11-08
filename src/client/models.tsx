@@ -89,7 +89,7 @@ function Models() {
   }
   async function pull(model?: CatalogModel) {
     if (mutation.current || (model && (active || !connected))) return;
-    if (model && !confirm(`Download ${model.tag}?\nPackaged estimate: ${bytes(model.downloadBytes)}\nDestination: ${modelPath}/models/\nThis runs flm pull and does not start inference.`)) return;
+    if (model && !confirm(`Download ${model.tag}?\nPackaged estimate: ${bytes(model.downloadBytes)}${model.baseModel?.installed === false ? ` (includes base model ${model.baseModel.tag})` : ""}\nDestination: ${modelPath}/models/\nThis runs flm pull and does not start inference.`)) return;
     revision.current++;
     mutation.current = true; setActing(true); setError("");
     try { renderDownload(await api<DownloadState>(model ? "/api/pull" : "/api/cancel-pull", post(model ? { model: model.tag } : undefined))); }
@@ -102,7 +102,7 @@ function Models() {
     try {
       const preview = await api<PiConfigPreview>("/api/pi-config");
       setPiStatus("");
-      if (!confirm(`Sync ${preview.models.length} downloaded conversational models to Pi?\n\nTarget: ${preview.path}\n\n${preview.models.join("\n")}\n\nReplace providers.flm only. Other providers stay unchanged.\nThe existing config will be backed up.\nContexts use conservative model defaults, capped by the managed server override and known fixed limits.`)) return;
+      if (!confirm(`Sync ${preview.models.length} downloaded conversational models to Pi?\n\nTarget: ${preview.path}\n\n${preview.models.join("\n")}\n\nReplace providers.flm only. Other providers stay unchanged.\nThe existing config will be backed up.\nContexts use conservative model defaults, capped by the managed server override.`)) return;
       setPiStatus("Syncing Pi config…");
       const result = await api<PiConfigResult>("/api/pi-config", post({ token: preview.token }));
       setPiStatus(`Synced ${result.models.length} models to ${result.path}. ${result.backupPath ? `Backup: ${result.backupPath}. ` : ""}Open /model in Pi to reload. Capabilities come from the FLM catalog; Pi tool calling and vision are not verified for every model.`);
