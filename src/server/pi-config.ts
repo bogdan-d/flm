@@ -19,7 +19,7 @@ export function buildPiProvider(models: CatalogModel[], apiUrl: string, contextL
   if (!installed.length) throw new ControlError("No downloaded conversational models to sync. Your Pi config was not changed.");
   return {
     baseUrl: apiUrl, api: "openai-completions", apiKey: "flm",
-    compat: { supportsStore: false, supportsDeveloperRole: false, supportsReasoningEffort: false, maxTokensField: "max_tokens" },
+    compat: { supportsStore: false, supportsDeveloperRole: true, supportsReasoningEffort: false, maxTokensField: "max_tokens" },
     models: installed.map(model => {
       // Catalog defaults are conservative, and already 1k for fixed-context Flash models; config ceilings alone do not prove FLM runtime support.
       const contextWindow = Math.min(model.defaultContext, contextLength ?? model.defaultContext);

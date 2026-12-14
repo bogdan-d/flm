@@ -7,7 +7,7 @@
       "apiKey": "flm",
       "compat": {
         "supportsStore": false,
-        "supportsDeveloperRole": false,
+        "supportsDeveloperRole": true,
         "supportsReasoningEffort": false,
         "maxTokensField": "max_tokens"
       },
