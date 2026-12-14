@@ -14,6 +14,15 @@ function record(value: unknown): value is Json {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
+// Qwen4's chat template takes reasoning efforts. FLM 1.0.16 folds a top-level reasoning_effort "xhigh" into "high" and lets it
+// override the template kwarg, so Pi sends only chat_template_kwargs.reasoning_effort. Pi clamps medium to high and max to xhigh.
+const qwen4Thinking = {
+  thinkingLevelMap: { off: "off", minimal: null, low: "low", medium: null, high: "high", xhigh: "xhigh", max: null },
+  compat: { thinkingFormat: "chat-template", chatTemplateKwargs: { reasoning_effort: { $var: "thinking.effort" } } },
+  // Qwen's non-thinking recommendation; FLM's defaults are the thinking-mode ones.
+  samplingParamsByThinkingLevel: { off: { temperature: 0.7, top_p: 0.8, presence_penalty: 1.5 } },
+};
+
 // Pi entries for the models a running server can answer: the preload only, or every installed chat model without one.
 export function buildPiProvider(models: CatalogModel[], apiUrl: string, contextLength: number | null, preload: string | null) {
   const served = models.filter(model => model.installed && model.kind === "chat" && (preload === null || model.tag === preload));
@@ -30,7 +39,7 @@ export function buildPiProvider(models: CatalogModel[], apiUrl: string, contextL
         input: model.capabilities.includes("vision") ? ["text", "image"] : ["text"],
         contextWindow, maxTokens: Math.max(1, Math.min(32768, Math.floor(contextWindow / 4))),
         cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
-        ...(model.thinkingToggleable === true ? {
+        ...(model.family?.startsWith("qwen4") ? qwen4Thinking : model.thinkingToggleable === true ? {
           samplingParams: { think: true }, samplingParamsByThinkingLevel: { off: { think: false } },
         } : {}),
       };
@@ -134,7 +143,7 @@ export class PiProfile {
       await saveJson(join(agent, "settings.json"), { ...settings, defaultProvider: PROVIDER, defaultModel: model.id });
       const selection = join(agent, SELECTION);
       if (await readText(selection) !== null) {
-        await withLock(selection, () => writeText(selection, JSON.stringify({ provider: PROVIDER, model: model.id, thinking: model.reasoning ? "medium" : "off" })));
+        await withLock(selection, () => writeText(selection, JSON.stringify({ provider: PROVIDER, model: model.id, thinking: "thinkingLevelMap" in model ? "high" : model.reasoning ? "medium" : "off" })));
       }
     }
     const where = agents.join(", ") || "no Pi agent directory";

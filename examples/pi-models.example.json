@@ -16,7 +16,10 @@
           "id": "qwen4-dflash2:35b-a3b",
           "name": "qwen4-dflash2:35b-a3b · FLM NPU",
           "reasoning": true,
-          "input": ["text", "image"],
+          "input": [
+            "text",
+            "image"
+          ],
           "contextWindow": 131072,
           "maxTokens": 32768,
           "cost": {
@@ -25,12 +28,28 @@
             "cacheRead": 0,
             "cacheWrite": 0
           },
-          "samplingParams": {
-            "think": true
+          "thinkingLevelMap": {
+            "off": "off",
+            "minimal": null,
+            "low": "low",
+            "medium": null,
+            "high": "high",
+            "xhigh": "xhigh",
+            "max": null
+          },
+          "compat": {
+            "thinkingFormat": "chat-template",
+            "chatTemplateKwargs": {
+              "reasoning_effort": {
+                "$var": "thinking.effort"
+              }
+            }
           },
           "samplingParamsByThinkingLevel": {
             "off": {
-              "think": false
+              "temperature": 0.7,
+              "top_p": 0.8,
+              "presence_penalty": 1.5
             }
           }
         }

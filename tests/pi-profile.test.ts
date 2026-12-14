@@ -45,6 +45,16 @@ test("serves downloaded chat models only, with per-model inputs, thinking, and c
   expect(buildPiProvider(catalog, api, null, "whisper-v3:turbo")).toBeNull();
 });
 
+test("Qwen4 maps Pi thinking levels to its template's reasoning efforts instead of the think toggle", () => {
+  const qwen4 = parseCatalog({ models: [{ ...entry, model: "qwen4-dflash2:35b-a3b", details: { family: "qwen4-dflash2", think: true, think_toggleable: true } }] }, null);
+  const [model] = buildPiProvider(qwen4, api, null, null)?.models ?? [];
+  expect(model).toMatchObject({
+    thinkingLevelMap: { off: "off", minimal: null, low: "low", medium: null, high: "high", xhigh: "xhigh", max: null },
+    compat: { thinkingFormat: "chat-template", chatTemplateKwargs: { reasoning_effort: { $var: "thinking.effort" } } },
+  });
+  expect(model).not.toHaveProperty("samplingParams");
+});
+
 test("a preload becomes Pi's only FLM model and default, and stopping restores the previous default", async () => {
   const { main, trial, profile } = await agentDirs();
   const selection = '{"provider":"openai-codex","model":"gpt-x","thinking":"high"}';

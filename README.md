@@ -90,7 +90,7 @@ When FLM exits, through **Stop**, Ctrl+C, or a crash, the dashboard removes `pro
 
 Open Pi sessions keep their model; new sessions use the new default, and `/model` reloads the list. Pi writes `settings.json` itself when you change model or thinking level, so avoid doing that at the moment the server starts or stops. Only plain JSON is supported: a file with comments makes the update fail with a message in the server log, and FLM keeps running.
 
-Entries use catalog vision and reasoning metadata. Thinking toggles are sent only for models that advertise toggle support. Context lengths conservatively use the smaller of each model's default and the server's context override; Flash defaults already match their fixed 1,024-token limit. Each response gets up to one quarter of that allowance, capped at 32,768 tokens. Larger runtime contexts require manual configuration.
+Entries use catalog vision and reasoning metadata. Qwen4 gets its reasoning-effort levels (see the manual example below); other models get thinking toggles only when they advertise toggle support. Context lengths conservatively use the smaller of each model's default and the server's context override; Flash defaults already match their fixed 1,024-token limit. Each response gets up to one quarter of that allowance, capped at 32,768 tokens. Larger runtime contexts require manual configuration.
 
 ### Manual configuration example
 
@@ -104,7 +104,7 @@ Merge `providers.flm` from [examples/pi-models.example.json](examples/pi-models.
 
 The example enables text and image input with a 131,072-token context and a chosen 32,768-token per-response output allowance. Prompt, images, tool history, reasoning, and output share the total context. FLM loads the vision weights automatically; `--img-pre-resize 0` disables its image resizing, while Pi's own attachment limits still apply.
 
-Pi's `/thinking off` sends `think: false`; other available thinking levels send `think: true`. The provider maps only this on/off toggle, not Qwen4's distinct reasoning efforts (`low`, `high`, `xhigh`). Pi's Chat Completions integration handles streaming and tool calls without an additional model-config switch. This example has not been tested end to end for Pi vision, thinking, and tool calling.
+Pi's `/thinking` levels map to Qwen4's reasoning efforts `off`, `low`, `high` (FLM's default) and `xhigh`; Pi clamps `minimal` to `low`, `medium` to `high` and `max` to `xhigh`. The effort goes in `chat_template_kwargs.reasoning_effort`, not the top-level `reasoning_effort`: on FLM 1.0.16 the top-level field folds `xhigh` into `high` and overrides the template kwarg (checked 2026-12-14 with a fixed seed). `/thinking off` also applies Qwen's non-thinking sampling (temperature 0.7, top-p 0.8, presence penalty 1.5). Other models with a thinking toggle get `think: false` for `off` and `think: true` otherwise. Pi's Chat Completions integration handles streaming and tool calls without an additional model-config switch. On 2026-12-14 Pi used this entry through the dashboard for a tool call and for each thinking level; Pi image input was not tested.
 
 ## Development
 
