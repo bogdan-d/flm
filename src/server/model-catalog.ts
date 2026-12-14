@@ -2,7 +2,7 @@ export type CliOptions = { executable: string[]; env: NodeJS.ProcessEnv; stopTim
 export type CatalogModel = {
   tag: string;
   installed: boolean;
-  kind: "chat" | "embedding" | "speech";
+  kind: "chat" | "embedding" | "speech" | "decision";
   defaultContext: number;
   parameters: string | null;
   family: string | null;
@@ -50,8 +50,9 @@ export function parseCatalog(value: unknown, fileInfo: unknown): CatalogModel[] 
     if (item.vlm === true) capabilities.add("vision");
     if (item.asr === true) capabilities.add("audio");
     if (details.think === true) capabilities.add("reasoning");
-    const kind = details.family === "whisper-v3" || item.model.startsWith("whisper-v3:") ? "speech" :
-      details.family === "embed-gemma" || capabilities.has("embeddings") ? "embedding" : "chat";
+    // FLM labels standalone transcription, decision, and embedding models; native-audio chat models use "chat-transcription".
+    const kind = capabilities.has("transcription") ? "speech" : capabilities.has("decision") ? "decision" :
+      capabilities.has("embeddings") ? "embedding" : "chat";
     const files = strings(item.files);
     const info: unknown = record(fileInfo) ? fileInfo[item.model] : undefined;
     const sizes = new Map<string, number>();

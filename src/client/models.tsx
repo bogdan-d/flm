@@ -130,7 +130,7 @@ function Models() {
           <div className="mb-4 flex flex-wrap items-end gap-3">
             <label className="min-w-0 basis-full sm:min-w-64 sm:flex-1 sm:basis-auto">Search models<input ref={search} type="search" placeholder="Name, family, capability, quantization…" value={query} onChange={event => setQuery(event.target.value)} /></label>
             <label>Local status<select value={installed} onChange={event => setInstalled(event.target.value)}><option value="all">All models</option><option value="installed">Installed</option><option value="missing">Not installed</option></select></label>
-            <label>Capability<select value={capability} onChange={event => setCapability(event.target.value)}><option value="all">Any capability</option>{["vision", "reasoning", "tool-calling", "audio", "embeddings", "transcription", "translation", "single-turn"].map(value => <option key={value} value={value}>{capabilityNames[value]}</option>)}</select></label>
+            <label>Capability<select value={capability} onChange={event => setCapability(event.target.value)}><option value="all">Any capability</option>{["vision", "reasoning", "tool-calling", "audio", "embeddings", "transcription", "translation", "decision", "speculative", "single-turn"].map(value => <option key={value} value={value}>{capabilityNames[value]}</option>)}</select></label>
             <button disabled={inspecting || !loaded} onClick={() => void inspectVisible()}>Inspect contexts</button>
           </div>
           <div className="overflow-x-auto rounded-lg border border-line" tabIndex={0} role="region" aria-label="FLM model catalog">
