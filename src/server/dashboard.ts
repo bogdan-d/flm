@@ -10,7 +10,7 @@ async function readJson(request: Request): Promise<unknown> {
   try { return JSON.parse(body); } catch { throw new ControlError("Invalid JSON.", 400); }
 }
 
-export function startDashboard(flm: FlmServer, port = 9098) {
+export function startDashboard(flm: FlmServer, port = 9097) {
   let closing = false;
   const server = Bun.serve({
     hostname: "127.0.0.1", port, maxRequestBodySize: 4096, idleTimeout: 30, development: false,

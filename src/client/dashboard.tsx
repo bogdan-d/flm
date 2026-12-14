@@ -87,7 +87,7 @@ function Dashboard() {
       <p className="note">{state && `Model storage: ${state.modelPath}`}</p>
       {error && <p role="alert">{error}</p>}
       <LogPanel title="Server logs" output={state?.logs || "Start the server to see its output here."} command={state?.command} status={running ? `PID ${state.pid} · ${state.preload ? `preload ${state.preload}` : "no preload"}` : "No managed process"} />
-      <footer>Only downloaded language models are offered for preload. Closing this tab leaves FLM running; exiting the Bun dashboard stops it.</footer>
+      <footer>Only downloaded language models are offered for preload. Closing this window or tab leaves FLM running; stopping the dashboard stops it.</footer>
     </main>
   </>;
 }

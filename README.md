@@ -10,7 +10,7 @@ Requires Bun and the native `flm` executable (FLM 1.0.15 or later, for `/health`
 bun run start
 ```
 
-Open **http://127.0.0.1:9098**. Choose a downloaded model to preload, or select **No preload** to load the model named by the first API request. `qwen4-dflash2:35b-a3b` is preselected while it is installed. Choose the context allowance and click **Start server**. Logs refresh every second, with an optional auto-follow view. **Stop** terminates only the FLM process started by this dashboard.
+Open **http://127.0.0.1:9097**, or use the [desktop app](#desktop-app). Choose a downloaded model to preload, or select **No preload** to load the model named by the first API request. `qwen4-dflash2:35b-a3b` is preselected while it is installed. Choose the context allowance and click **Start server**. Logs refresh every second, with an optional auto-follow view. **Stop** terminates only the FLM process started by this dashboard.
 
 The default settings match the Pi example: each model's default context (128K for Qwen4), original image resolution, CORS disabled, and the API at `http://127.0.0.1:52625/v1`. A context override applies to every model subsequently loaded; FLM 1.0.16 accepted 256K for Qwen4 without a warning although its documented maximum is 128K. Match Pi's `contextWindow` to the actual server allowance. Preloading does not lock the server to that model; API requests can switch models.
 
@@ -22,11 +22,25 @@ Closing the browser tab leaves the managed server running. **Ctrl+C in the Bun t
 
 Both listeners are loopback-only. Controls check Host, Origin, and browser fetch-site headers, borrowing the security approach and compact log/control layout from the sibling `strix-halo-inference` dashboard. There is no authentication against other local processes or users. Do not expose or tunnel this control interface to an untrusted network. Metrics collection and container controls from that reference are deliberately not included.
 
-To choose a different dashboard port:
+The default dashboard port is 9097; the sibling `strix-halo-inference` monitoring uses 9098 for its NPU exporter. To choose a different port:
 
 ```bash
-env DASHBOARD_PORT=9097 bun run start
+env DASHBOARD_PORT=9096 bun run start
 ```
+
+## Desktop app
+
+`bun run desktop` opens the dashboard in a native GTK 4 / WebKitGTK window. Install the launcher once to start it from the application menu or the desktop instead of a terminal:
+
+```bash
+bun src/desktop.ts install
+```
+
+The launcher runs this checkout with the `bun` on your `PATH`, so run the install again after moving the repository. On Arch the window needs `webkitgtk-6.0`; the library comes prebuilt with the `webview-bun` package.
+
+If no dashboard answers on its port, the app starts one as the transient user service `flm-dashboard` (`systemd-run --user`), passing on `PATH`, `DASHBOARD_PORT`, `PI_AGENT_DIRS`, `XDG_CACHE_HOME` and `FLM_*` variables. An already running dashboard, including one started with `bun run start`, is reused. Closing the window while FLM runs leaves it serving and shows a notification; open the app again to stop it. Closing the last window while FLM is stopped also stops the service. A dashboard started from a terminal is never stopped by the app. The service's output goes to `journalctl --user -u flm-dashboard`. Without lingering (`loginctl show-user $USER -p Linger`), the user manager stops the service, and FLM with it, after you log out.
+
+The window has no saved size or fullscreen shortcut, and a second launch opens a second window on the same dashboard. Checked on 2026-12-14 on KDE Plasma (Wayland): first launch started the service, closing with FLM stopped ended it, closing with FLM serving left it running, and reopening reattached to the same dashboard process.
 
 ## Qwen4 with the DFlash 2 drafter
 
@@ -60,7 +74,7 @@ The setting applies to the whole NPU, not to one FLM process. Whether it survive
 
 ## Model catalog and downloads
 
-Open **Models** in the navigation, or visit **http://127.0.0.1:9098/models**. The table includes every model exposed by `flm list --json` for the installed build and hardware, not preview models for other NPU generations. Search by tag, parameter size, quantization, or capability, and filter by installed status or advertised capability. Details show model type, backend, minimum FLM version, thinking-toggle metadata, source links, and the exact `flm pull` command.
+Open **Models** in the navigation, or visit **http://127.0.0.1:9097/models**. The table includes every model exposed by `flm list --json` for the installed build and hardware, not preview models for other NPU generations. Search by tag, parameter size, quantization, or capability, and filter by installed status or advertised capability. Details show model type, backend, minimum FLM version, thinking-toggle metadata, source links, and the exact `flm pull` command.
 
 Download estimates sum only the required files in FLM's packaged `model_info.json`, read from `FLM_MODELINFO_PATH` or `/usr/share/flm/model_info.json`. Missing file-size entries produce **Unknown**, not a misleading partial total. Two-package tags, such as the DFlash, MTP, and DSpark speculative models (`qwen4-dflash2`, `gemma4-mtp`, `lfm3-dspark`, …), package only a small draft and reuse a base model; their estimate includes the base model while it is not installed, and details name the base. These are full-model estimates from a package snapshot, not current upstream quotes, remaining transfer bytes, parameter counts, or RAM requirements. Capabilities come from catalog flags and labels and are not a promise that every API/client workflow has been tested.
 
@@ -113,12 +127,14 @@ Pi's `/thinking` levels map to Qwen4's reasoning efforts `off`, `low`, `high` (F
 ```text
 src/
   index.ts           # Entry point and shutdown handling
+  desktop.ts         # Native window, dashboard service and launcher install
   server/            # HTTP routes, FLM lifecycle, catalog, and downloads
   client/            # React pages, HTML entry points, and Tailwind styles
     components/      # Shared navigation, logs, and model details
 tests/
   fixtures/          # Controlled child processes for lifecycle tests
 examples/            # Pi provider configuration
+assets/              # Launcher icon
 ```
 
 Bun bundles the HTML entry points in `src/client/` when the server imports them. Each page mounts its own React root; navigation uses ordinary links, without a client router. `bunfig.toml` enables `bun-plugin-tailwind`, and `src/client/dashboard.css` defines the theme and common control styles. No separate build step is required.

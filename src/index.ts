@@ -2,7 +2,7 @@ import { startDashboard } from "./server/dashboard.ts";
 import { FlmServer } from "./server/flm.ts";
 import { PiProfile } from "./server/pi-profile.ts";
 
-const port = Number(process.env.DASHBOARD_PORT ?? 9098);
+const port = Number(process.env.DASHBOARD_PORT ?? 9097);
 if (!Number.isInteger(port) || port < 1 || port > 65535 || port === 52625) {
   throw new Error("DASHBOARD_PORT must be a valid port other than FLM's 52625.");
 }
