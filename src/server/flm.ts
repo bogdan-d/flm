@@ -2,6 +2,7 @@ import { join } from "node:path";
 import { stripVTControlCharacters } from "node:util";
 import { ModelCatalog } from "./model-catalog.ts";
 import { Downloads } from "./downloads.ts";
+import type { PiProfile } from "./pi-profile.ts";
 
 export const contextLengths = [4096, 8192, 16384, 32768, 65536, 131072, 262144];
 export type StartOptions = { model: string; contextLength: number | null };
@@ -52,6 +53,9 @@ export class FlmServer {
   private readonly executable: string[];
   private readonly env: NodeJS.ProcessEnv;
   private readonly stopTimeout: number;
+  private readonly pi: PiProfile | null;
+  // Pi updates run one at a time, so an early exit cannot restore before its start's activation finished.
+  private piTask: Promise<void> = Promise.resolve();
   private child: Bun.Subprocess<"ignore", "pipe", "pipe"> | null = null;
   private probing: Bun.Subprocess | null = null;
   private finished: Promise<void> = Promise.resolve();
@@ -63,11 +67,12 @@ export class FlmServer {
   private command: string[] = [];
   private logs = "";
 
-  constructor(options: { port?: number; modelPath?: string; executable?: string[]; stopTimeout?: number } = {}) {
+  constructor(options: { port?: number; modelPath?: string; executable?: string[]; stopTimeout?: number; pi?: PiProfile } = {}) {
     this.port = options.port ?? 52625;
     this.modelPath = options.modelPath ?? process.env.FLM_MODEL_PATH ?? join(process.env.HOME ?? ".", "models/flm");
     this.executable = options.executable ?? ["stdbuf", "-o0", "flm"];
     this.stopTimeout = options.stopTimeout ?? 10_000;
+    this.pi = options.pi ?? null;
     this.env = { ...process.env, FLM_MODEL_PATH: this.modelPath, FLM_DISABLE_UPDATE_CHECK: "1" };
     const cli = { executable: this.executable, env: this.env, stopTimeout: this.stopTimeout };
     this.catalog = new ModelCatalog(cli);
@@ -115,8 +120,8 @@ export class FlmServer {
     this.phase = "starting";
     try {
       if (portIsOccupied(this.port)) throw new ControlError(`Port ${this.port} is already in use. Stop that server in its own terminal first.`);
-      const models = await this.models();
-      if (options.model && !models.some(model => model.tag === options.model)) {
+      const catalog = await this.catalog.list();
+      if (options.model && !catalog.some(model => model.installed && model.kind === "chat" && model.tag === options.model)) {
         throw new ControlError("Preload must be a downloaded FLM language model. Refresh the model list.", 400);
       }
       this.preload = options.model || null;
@@ -140,12 +145,24 @@ export class FlmServer {
         this.phase = this.phase === "stopping" || code === 0 ? "stopped" : "failed";
         this.append(`\n[dashboard] FLM exited (${child.signalCode ?? code}).\n`);
         this.child = null;
+        return this.updatePi(pi => pi.restore().then(() => "Pi: FLM model removed."));
       });
+      void this.updatePi(pi => pi.activate(catalog, this.preload, `http://127.0.0.1:${this.port}/v1`, this.contextLength));
     } catch (error) {
       this.phase = "failed";
       this.append(`\n[dashboard] ${error instanceof Error ? error.message : String(error)}\n`);
       throw error;
     } finally { this.busy = false; }
+  }
+
+  // A Pi update failure is logged; it never blocks or fails the server.
+  private updatePi(action: (pi: PiProfile) => Promise<string>): Promise<void> {
+    const pi = this.pi;
+    if (!pi) return this.piTask;
+    this.piTask = this.piTask.then(() => action(pi)).then(
+      text => this.append(`[dashboard] ${text}\n`),
+      error => this.append(`[dashboard] Could not update Pi: ${error instanceof Error ? error.message : String(error)}\n`));
+    return this.piTask;
   }
 
   async stop(): Promise<void> {

@@ -2,7 +2,6 @@ import { useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import type { CatalogModel, ContextDetails } from "../server/model-catalog.ts";
 import type { DownloadState } from "../server/downloads.ts";
-import type { PiConfigPreview, PiConfigResult } from "../server/pi-config.ts";
 import { message, post, useApi, usePolling } from "./api.ts";
 import { Header } from "./components/header.tsx";
 import { LogPanel } from "./components/log-panel.tsx";
@@ -29,9 +28,6 @@ function Models() {
   const mutation = useRef(false);
   const revision = useRef(0);
   const lastPhase = useRef<DownloadState["phase"] | null>(null);
-  const [syncing, setSyncing] = useState(false);
-  const syncLock = useRef(false);
-  const [piStatus, setPiStatus] = useState("");
   const [error, setError] = useState("");
   const { models, modelPath } = catalog;
   const selected = models.find(model => model.tag === selectedTag);
@@ -96,19 +92,6 @@ function Models() {
     catch (cause) { setError(message(cause)); }
     finally { revision.current++; mutation.current = false; setActing(false); }
   }
-  async function syncPi() {
-    if (syncLock.current) return;
-    syncLock.current = true; setSyncing(true); setPiStatus("Reading downloaded models and Pi config…"); setError("");
-    try {
-      const preview = await api<PiConfigPreview>("/api/pi-config");
-      setPiStatus("");
-      if (!confirm(`Sync ${preview.models.length} downloaded conversational models to Pi?\n\nTarget: ${preview.path}\n\n${preview.models.join("\n")}\n\nReplace providers.flm only. Other providers stay unchanged.\nThe existing config will be backed up.\nContexts use conservative model defaults, capped by the managed server override.`)) return;
-      setPiStatus("Syncing Pi config…");
-      const result = await api<PiConfigResult>("/api/pi-config", post({ token: preview.token }));
-      setPiStatus(`Synced ${result.models.length} models to ${result.path}. ${result.backupPath ? `Backup: ${result.backupPath}. ` : ""}Open /model in Pi to reload. Capabilities come from the FLM catalog; Pi tool calling and vision are not verified for every model.`);
-    } catch (cause) { setPiStatus(""); setError(message(cause)); }
-    finally { syncLock.current = false; setSyncing(false); }
-  }
   function closeDetails() {
     setSelectedTag(null);
     (opener.current?.isConnected ? opener.current : search.current)?.focus({ preventScroll: true });
@@ -116,13 +99,11 @@ function Models() {
   return <div style={{ "--download-space": docked ? "var(--download-height)" : "0px" } as React.CSSProperties}>
     <Header page="Models" />
     <main className="pb-[calc(24px+var(--download-space))]">
-      <div className="mb-3 flex flex-wrap items-center gap-4"><h2 className="text-xl font-semibold">Choose a model</h2><span role="status" className="text-muted">{loaded ? `${visible.length} of ${models.length} models · ${models.filter(model => model.installed).length} installed` : "Loading catalog…"}</span><button className="sm:ml-auto" disabled={refreshing} onClick={() => void loadCatalog()}>Refresh catalog</button><button disabled={syncing} onClick={() => void syncPi()}>Sync models to Pi</button></div>
+      <div className="mb-3 flex flex-wrap items-center gap-4"><h2 className="text-xl font-semibold">Choose a model</h2><span role="status" className="text-muted">{loaded ? `${visible.length} of ${models.length} models · ${models.filter(model => model.installed).length} installed` : "Loading catalog…"}</span><button className="sm:ml-auto" disabled={refreshing} onClick={() => void loadCatalog()}>Refresh catalog</button></div>
       <p className="note">All models exposed by this installed FLM build for this hardware. Capabilities are catalog claims, not local test results.</p>
       <p className="note">Download estimates sum packaged file sizes, not RAM requirements or bytes still missing. Default context is not maximum context.</p>
       <p className="note">Use Details or "Inspect contexts" to read small model configs from Hugging Face. Config ceilings do not guarantee FLM runtime support or memory capacity.</p>
       <p className="note">{modelPath && `Download destination: ${modelPath}/models/`}</p>
-      <p className="note">Sync models to Pi writes only downloaded conversational models, regardless of table filters. It replaces only the FLM provider and backs up your existing config.</p>
-      <p className="note" role="status">{piStatus}</p>
       {error && <p role="alert">{error}</p>}
       {!connected && <p role="status" className="note">Dashboard disconnected or connecting. Download status is unknown; do not start a duplicate pull elsewhere.</p>}
       <div className={`mt-5 grid items-start gap-5 ${selected ? "min-[1100px]:grid-cols-[minmax(0,1fr)_340px]" : "grid-cols-1"}`}>
