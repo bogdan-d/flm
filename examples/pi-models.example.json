@@ -13,11 +13,11 @@
       },
       "models": [
         {
-          "id": "qwen3.6-moe:35b-a3b",
-          "name": "Qwen3.6 35B-A3B · FLM NPU",
+          "id": "qwen4-dflash2:35b-a3b",
+          "name": "qwen4-dflash2:35b-a3b · FLM NPU",
           "reasoning": true,
           "input": ["text", "image"],
-          "contextWindow": 262144,
+          "contextWindow": 131072,
           "maxTokens": 32768,
           "cost": {
             "input": 0,

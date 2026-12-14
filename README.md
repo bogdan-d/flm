@@ -10,9 +10,9 @@ Requires Bun and the native `flm` executable (FLM 1.0.15 or later, for `/health`
 bun run start
 ```
 
-Open **http://127.0.0.1:9098**. Choose a downloaded model to preload, or leave **No preload** selected to load the model named by the first API request. Choose the context allowance and click **Start server**. Logs refresh every second, with an optional auto-follow view. **Stop** terminates only the FLM process started by this dashboard.
+Open **http://127.0.0.1:9098**. Choose a downloaded model to preload, or select **No preload** to load the model named by the first API request. `qwen4-dflash2:35b-a3b` is preselected while it is installed. Choose the context allowance and click **Start server**. Logs refresh every second, with an optional auto-follow view. **Stop** terminates only the FLM process started by this dashboard.
 
-The default settings match the Pi example: 256K context, original image resolution, CORS disabled, and the API at `http://127.0.0.1:52625/v1`. The context override applies to every model subsequently loaded, so use **Model default** for models with different limits. Match Pi's `contextWindow` to the actual server allowance. Preloading does not lock the server to that model; API requests can switch models.
+The default settings match the Pi example: each model's default context (128K for Qwen4), original image resolution, CORS disabled, and the API at `http://127.0.0.1:52625/v1`. A context override applies to every model subsequently loaded; FLM 1.0.16 accepted 256K for Qwen4 without a warning although its documented maximum is 128K. Match Pi's `contextWindow` to the actual server allowance. Preloading does not lock the server to that model; API requests can switch models.
 
 The preload selector shows installed conversational models. Use **Refresh models** after a download. The model storage root is inherited from `FLM_MODEL_PATH`, falling back to `~/models/flm`. FLM stores weights under its `models/` subdirectory. Native-audio conversational models remain eligible for preload. Standalone speech-to-text models (Whisper, R2T2, Cohere Transcribe), decision models (`d3`, `d1-omni`, which FLM serves with `--decision`), and embedding models are separate types, classified by the labels in `flm list --json`.
 
@@ -27,6 +27,25 @@ To choose a different dashboard port:
 ```bash
 env DASHBOARD_PORT=9097 bun run start
 ```
+
+## Qwen4 with the DFlash 2 drafter
+
+`qwen4-dflash2:35b-a3b` is Qwen4-35B-A3B with a 405 MiB DFlash 2 draft that guesses 7 tokens per step on the CPU while the NPU checks them in one pass. `flm pull qwen4-dflash2:35b-a3b` fetches the draft and the `qwen4:35b-a3b` base package. The draft length is fixed in FLM; acceptance depends on the sampling settings, and FLM logs the acceptance length and hit rate after each reply.
+
+The dashboard starts FLM with `FLM_DFLASH_GUARD=0`, unless that variable is already set in its environment. FLM's guard switches to plain decoding when it estimates that drafting does not pay off, but its fixed cost model undervalues drafting on this machine. Measured on 2026-12-14 with FLM 1.0.16 on Strix Halo (NPU power mode Default, system profile balanced), one run each, decode tokens per second:
+
+| Prompt | Plain decoding | Drafter, guard on | Drafter, guard off |
+|---|---|---|---|
+| Math, thinking | 14.7 | 49.9 | 47.1 |
+| Python code, thinking | 14.8 | 30.2 | 32.9 |
+| JSON output, thinking | 14.8 | 33.2 | 34.4 |
+| Open prose, thinking | 14.8 | 20.6 | 23.7 |
+| Open prose, thinking off | | 14.5 | 15.3 |
+| Image description, thinking off | | 16.4 | 20.1 |
+
+Sampling keeps the model card defaults (temperature 1.0, top-p 0.95, top-k 20). Greedy decoding raised the draft hit rate by about one point and was not faster overall, and Qwen advises against greedy decoding in thinking mode; temperature 0.6 was slightly slower.
+
+The package's 21.8 GB n-gram table, `Qwen4-35B-A3B-engram-Q8_0.gguf_file`, is unsloth's `Qwen4-35B-A3B-UD-Q8_K_XL-00002-of-00002.gguf` with three header bytes changed (`split.no`, `split.count`, `split.tensors.count`). On 2026-12-14 it was built from that local file with a btrfs reflink copy and a 4 MiB header patch from FLM's Hugging Face copy, then checked against FLM's SHA-256 (`0d6fdae2…`); `flm pull` reused it.
 
 ## NPU power mode
 
@@ -78,14 +97,14 @@ Entries use catalog vision and reasoning metadata. Thinking toggles are sent onl
 Start the native FLM server:
 
 ```bash
-flm serve qwen3.6-moe:35b-a3b --host 127.0.0.1 --port 52625 --ctx-len 262144 --img-pre-resize 0 --cors 0
+FLM_DFLASH_GUARD=0 flm serve qwen4-dflash2:35b-a3b --host 127.0.0.1 --port 52625 --img-pre-resize 0 --cors 0
 ```
 
 Merge `providers.flm` from [examples/pi-models.example.json](examples/pi-models.example.json) into `~/.pi/agent/models.json`, preserving existing providers. Open `/model` in Pi to reload the file and select FLM. The API key is a placeholder; the server does not require authentication.
 
-The example enables text and image input with a 262,144-token context and a chosen 32,768-token per-response output allowance. Prompt, images, tool history, reasoning, and output share the total context. FLM loads the vision weights automatically; `--img-pre-resize 0` disables its image resizing, while Pi's own attachment limits still apply.
+The example enables text and image input with a 131,072-token context and a chosen 32,768-token per-response output allowance. Prompt, images, tool history, reasoning, and output share the total context. FLM loads the vision weights automatically; `--img-pre-resize 0` disables its image resizing, while Pi's own attachment limits still apply.
 
-Pi's `/thinking off` sends `think: false`; other available thinking levels send `think: true`. FLM uses an on/off toggle, not distinct effort budgets. Pi's Chat Completions integration handles streaming and tool calls without an additional model-config switch. This example has not been tested end to end for Pi vision, thinking, and tool calling.
+Pi's `/thinking off` sends `think: false`; other available thinking levels send `think: true`. The provider maps only this on/off toggle, not Qwen4's distinct reasoning efforts (`low`, `high`, `xhigh`). Pi's Chat Completions integration handles streaming and tool calls without an additional model-config switch. This example has not been tested end to end for Pi vision, thinking, and tool calling.
 
 ## Development
 

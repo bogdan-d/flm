@@ -73,7 +73,9 @@ export class FlmServer {
     this.executable = options.executable ?? ["stdbuf", "-o0", "flm"];
     this.stopTimeout = options.stopTimeout ?? 10_000;
     this.pi = options.pi ?? null;
-    this.env = { ...process.env, FLM_MODEL_PATH: this.modelPath, FLM_DISABLE_UPDATE_CHECK: "1" };
+    // The DFlash guard's fixed cost model undervalues drafting here: with it off, qwen4-dflash2 decoded as fast or faster on
+    // every prompt type measured on Strix Halo (2026-12-14), including images and thinking-off chat.
+    this.env = { FLM_DFLASH_GUARD: "0", ...process.env, FLM_MODEL_PATH: this.modelPath, FLM_DISABLE_UPDATE_CHECK: "1" };
     const cli = { executable: this.executable, env: this.env, stopTimeout: this.stopTimeout };
     this.catalog = new ModelCatalog(cli);
     this.downloads = new Downloads(this.catalog, cli);

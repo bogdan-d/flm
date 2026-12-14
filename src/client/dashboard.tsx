@@ -7,6 +7,8 @@ import { LogPanel } from "./components/log-panel.tsx";
 
 const labels: Record<Phase, string> = { stopped: "Stopped", starting: "Starting", ready: "Ready", stopping: "Stopping", failed: "Exited with error", external: "Port in use outside dashboard" };
 const contexts = [4096, 8192, 16384, 32768, 65536, 131072, 262144];
+// Preselected while installed, until the user picks a preload: Qwen4 with its DFlash 2 drafter.
+const preferredPreload = "qwen4-dflash2:35b-a3b";
 
 function Dashboard() {
   const api = useApi();
@@ -14,7 +16,8 @@ function Dashboard() {
   const [connected, setConnected] = useState(false);
   const [models, setModels] = useState<InstalledModel[] | null>(null);
   const [model, setModel] = useState("");
-  const [context, setContext] = useState("262144");
+  const [context, setContext] = useState("");
+  const pickedPreload = useRef(false);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const mutation = useRef(false);
@@ -26,7 +29,8 @@ function Dashboard() {
     try {
       const data = await api<{ models: InstalledModel[] }>("/api/models", { signal });
       setModels(data.models);
-      setModel(current => data.models.some(item => item.tag === current) ? current : "");
+      const has = (tag: string) => data.models.some(item => item.tag === tag);
+      setModel(current => has(current) ? current : !pickedPreload.current && has(preferredPreload) ? preferredPreload : "");
       setError("");
     } catch (cause) { if (!signal?.aborted) setError(message(cause)); }
     finally { setRefreshing(false); }
@@ -66,7 +70,7 @@ function Dashboard() {
     <main>
       <form className="flex flex-wrap items-end gap-3" onSubmit={event => { event.preventDefault(); void act("/api/start"); }}>
         <label className="min-w-0 basis-full sm:min-w-72 sm:flex-1 sm:basis-auto">Preload model
-          <select value={running ? state.preload ?? "" : model} disabled={locked || models === null} onChange={event => setModel(event.target.value)}>
+          <select value={running ? state.preload ?? "" : model} disabled={locked || models === null} onChange={event => { pickedPreload.current = true; setModel(event.target.value); }}>
             <option value="">No preload · load on first API request</option>
             {models?.map(item => <option key={item.tag} value={item.tag}>{item.tag}{item.vision ? " · vision" : ""}</option>)}
           </select>
