@@ -2,6 +2,14 @@
 
 Research date: 2026-10-17. Installed FLM: 1.0.9. No inference was run, services restarted, model weights downloaded, or user configuration changed.
 
+## Update 2026-12-14: FLM 1.0.13 raised the limit to 16,377
+
+**Superseded finding.** [FLM 1.0.13](https://github.com/ROCm/FastFlowLM/releases/tag/v1.0.13) raised the `qwen3.8-mtp:27b` and `qwen3.8-dflash2:27b` maximum from 8,192 to 16,377 tokens; any `--ctx-len` from 8,193 to 16,384 used to fail to load. The [v1.0.16 model card](https://github.com/ROCm/FastFlowLM/blob/v1.0.16/docs/docs/models/qwen.md) states the maximum as exactly 16,377, says a larger `--ctx-len` is lowered to that with a warning instead of failing, and keeps the 4,096 default. 16k uses about 0.5 GB more memory than 8k. The fix came from [#1001](https://github.com/ROCm/FastFlowLM/issues/1001) (closed 2026-11-13); [#767](https://github.com/ROCm/FastFlowLM/issues/767) is still open. Installed FLM is now 1.0.16; a 16K load on this machine was not tested.
+
+Related behavior changes: in 1.0.13 the model speculated only on greedy requests; since [1.0.14](https://github.com/ROCm/FastFlowLM/releases/tag/v1.0.14) every request speculates with standard speculative sampling (about 1.8× faster sampled decode), and `FLM_DISABLE_SPECULATION=1` turns it off.
+
+The 2026-10-17 findings below are kept as a record. Where they say 8,192, read 16,377 for FLM 1.0.13 and later.
+
 ## Finding
 
 **FLM currently supports at most 8,192 tokens for `qwen3.8-mtp:27b`, with a 4,096-token default.** This is a restriction of the shipped FLM engine, not the original model's native context capacity. No verified public long-context workaround or released fix was found.
@@ -39,7 +47,7 @@ The [official card](https://fastflowlm.com/docs/models/qwen/#-model-card-qwen38-
 
 ## Practical implication
 
-For this FLM model, use `--ctx-len 8192` and fit prompt, tool definitions, history, images, reasoning, and output within that allowance. This is the documented supported capacity, not a locally verified inference result.
+For this FLM model on 1.0.9–1.0.12, use `--ctx-len 8192` (up to 16,377 on 1.0.13 and later) and fit prompt, tool definitions, history, images, reasoning, and output within that allowance. This is the documented supported capacity, not a locally verified inference result.
 
 For a long-context Pi session, use another model or serving implementation with the required supported capacity. FLM's [Qwen3.6-35B-A3B card](https://fastflowlm.com/docs/models/qwen/#-model-card-qwen36-35b-a3b) advertises 256k, and #765 reports that model working at 128K on the same machine that rejected Qwen3.8. Neither establishes successful full-context inference on this host. Other runtimes require their own compatible weights; FLM's `.q4nx` files are not automatically interchangeable.
 
