@@ -55,7 +55,8 @@ export function startDashboard(flm: FlmServer, port = 9097, dictation = new Dict
         // Browsers send Origin with every WebSocket handshake and apply no CORS to it, so it must match, as for a POST.
         if (request.method === "GET" && path === "/api/dictation") {
           if (!hosts.some(host => request.headers.get("Origin") === `http://${host}`)) return json({ error: "Forbidden" }, 403);
-          const data = { model: url.searchParams.get("model") ?? "", microphone: url.searchParams.get("microphone") ?? "" };
+          const data = { model: url.searchParams.get("model") ?? "", microphone: url.searchParams.get("microphone") ?? "",
+            language: url.searchParams.get("language") ?? "" };
           return server.upgrade(request, { data }) ? undefined : json({ error: "Expected a WebSocket." }, 400);
         }
         if (request.method === "POST" && path === "/api/pull") {

@@ -22,11 +22,14 @@ if (args.includes("list")) {
   console.error("child stderr");
   if (process.env.TEST_EXIT === "1") process.exit(7);
   if (process.env.TEST_LOG_FLOOD === "1") console.log("x".repeat(200_000));
-  // A transcription reports how much audio it received, so tests can tell utterances apart.
+  // A transcription reports how much audio it received and the language asked for, so tests can tell utterances apart.
   setTimeout(() => Bun.serve({ hostname: "127.0.0.1", port, async fetch(request) {
     if (new URL(request.url).pathname !== "/v1/audio/transcriptions") return Response.json({});
-    const file = (await request.formData()).get("file");
+    const form = await request.formData();
+    // Stands in for a model that loops on this audio.
+    if (form.get("language") === "stuck") await new Promise(() => {});
+    const file = form.get("file");
     const seconds = file instanceof Blob ? (file.size - 44) / 32000 : 0;
-    return Response.json({ text: `${seconds.toFixed(1)} s` });
+    return Response.json({ text: `${seconds.toFixed(1)} s ${form.get("language") ?? "auto"}` });
   } }), Number(process.env.TEST_LOAD_MS ?? 80));
 }

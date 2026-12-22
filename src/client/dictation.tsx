@@ -12,6 +12,12 @@ type Latency = { last: number; total: number; count: number };
 const statusLabels: Record<Status, string> = { idle: "Microphone off", loading: "Loading speech model", listening: "Microphone on", finishing: "Microphone off · finishing text" };
 const preferredModel = "parakeet-tdt-v3:0.6b";
 const FLOOR_DB = -70;
+// Parakeet v3's languages; Whisper knows them all. FLM refuses a language the chosen model lacks, and the page shows its message.
+const languageNames = new Intl.DisplayNames(["en"], { type: "language" });
+const languages = "bg cs da de el en es et fi fr hr hu it lt lv mt nl pl pt ro ru sk sl sv uk".split(" ")
+  .map(code => ({ code, name: languageNames.of(code) ?? code })).sort((a, b) => a.name.localeCompare(b.name));
+// Parakeet accepts a language but returns the same text with any.
+const detectsLanguage = (model: string) => model.startsWith("parakeet");
 
 function addLatency(latency: Latency | null, ms: number): Latency {
   return { last: ms, total: (latency?.total ?? 0) + ms, count: (latency?.count ?? 0) + 1 };
@@ -23,6 +29,7 @@ function Dictation() {
   const [options, setOptions] = useState<Options | null>(null);
   const [model, setModel] = useState("");
   const [microphone, setMicrophone] = useState("");
+  const [language, setLanguage] = useState("");
   const [status, setStatus] = useState<Status>("idle");
   const socket = useRef<WebSocket | null>(null);
   const [level, setLevel] = useState<{ db: number; speech: boolean } | null>(null);
@@ -69,13 +76,14 @@ function Dictation() {
       if (event.text) setFinals(items => [...items, event.text]);
       setFinalLatency(latency => addLatency(latency, event.ms));
       setAfterSpeech(latency => addLatency(latency, event.lagMs));
-    } else if (event.type === "error") setError(event.message);
+    } else if (event.type === "notice") setNotice(event.message);
+    else if (event.type === "error") setError(event.message);
   }
 
   function start() {
     if (socket.current || !model) return;
     setError(""); setNotice(""); setStatus("loading"); setLevel(null);
-    const query = new URLSearchParams({ model, microphone });
+    const query = new URLSearchParams({ model, microphone, language: detectsLanguage(model) ? "" : language });
     const ws = new WebSocket(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/api/dictation?${query}`);
     socket.current = ws;
     let done = false;
@@ -119,6 +127,12 @@ function Dictation() {
           <select value={model} disabled={running || !options} onChange={event => setModel(event.target.value)}>
             {options && !options.models.length && <option value="">No speech model downloaded</option>}
             {options?.models.map(tag => <option key={tag} value={tag}>{tag}</option>)}
+          </select>
+        </label>
+        <label className="min-w-0 basis-full sm:min-w-44 sm:basis-auto">Language
+          <select value={detectsLanguage(model) ? "" : language} disabled={running || !options || detectsLanguage(model)} onChange={event => setLanguage(event.target.value)}>
+            <option value="">{detectsLanguage(model) ? "Detected by the model" : "Detect automatically"}</option>
+            {languages.map(({ code, name }) => <option key={code} value={code}>{name}</option>)}
           </select>
         </label>
         <label className="min-w-0 basis-full sm:min-w-56 sm:flex-1 sm:basis-auto">Microphone

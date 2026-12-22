@@ -13,6 +13,10 @@ const CUT_SEARCH = frames(3_000);
 // Provisional text is requested again once this much new audio has arrived, with at most one request in flight.
 const PARTIAL_STEP = SAMPLE_RATE * 0.3;
 
+// Whisper can loop on repeated words, and FLM then decodes the same audio again and again for 10 to 30 s. Normal requests took
+// up to 2.3 s for 20 s of audio, so past this limit the speech server is restarted, which takes under a second with Whisper.
+const STUCK_MS = 4_000;
+
 export type Microphone = { name: string; label: string };
 export type DictationEvent =
   | { type: "status"; status: "loading" | "listening" | "finishing" }
@@ -20,6 +24,7 @@ export type DictationEvent =
   | { type: "partial"; text: string; ms: number }
   // `ms` is the FLM request alone; `lagMs` runs from the last voiced audio to this message, pause detection included.
   | { type: "final"; text: string; ms: number; lagMs: number }
+  | { type: "notice"; message: string }
   | { type: "error"; message: string }
   | { type: "done" };
 
@@ -155,7 +160,7 @@ export async function listMicrophones() {
   return parseMicrophones(JSON.parse(output));
 }
 
-export type DictationSocket = ServerWebSocket<{ model: string; microphone: string; session?: Session }>;
+export type DictationSocket = ServerWebSocket<{ model: string; microphone: string; language: string; session?: Session }>;
 
 // One microphone capture tied to one WebSocket. The microphone runs from Start until Stop, a capture failure,
 // or the socket closing, whichever comes first.
@@ -164,7 +169,9 @@ class Session {
   private readonly utterances = new Utterances();
   // Finished utterances waiting for their final text, with the time their last speech was heard.
   private readonly finals: { audio: Int16Array; spokenAt: number }[] = [];
+  // Audio length of the last provisional request; infinite while one is running or after one got stuck, until the next utterance.
   private partialLength = 0;
+  private restarting = false;
   private pumping: Promise<void> | null = null;
   private stopping = false;
   private readonly stopped = Promise.withResolvers<void>();
@@ -173,7 +180,7 @@ class Session {
   readonly finished: Promise<void>;
 
   constructor(private readonly socket: DictationSocket, private readonly speech: SpeechServer, private readonly command: string[],
-    private readonly microphones: () => Promise<{ microphones: Microphone[] }>, onExit: () => void) {
+    private readonly microphones: () => Promise<{ microphones: Microphone[] }>, private readonly stuckMs: number, onExit: () => void) {
     this.finished = this.run().finally(onExit);
   }
 
@@ -216,8 +223,7 @@ class Session {
     const capture = Bun.spawn(this.command, { stdin: "ignore", stdout: "pipe", stderr: "pipe" });
     this.capture = capture;
     this.send({ type: "status", status: "listening" });
-    // Without a speech server the microphone has no purpose, even while nobody speaks.
-    void this.speech.exited.then(() => { if (!this.stopping) this.fail(new Error("The speech server stopped unexpectedly. Its log has the details.")); });
+    this.watchServer();
     const errors = new Response(capture.stderr).text();
     let odd: number | null = null;
     for await (const chunk of capture.stdout) {
@@ -236,6 +242,28 @@ class Session {
       const detail = (await errors).trim().split("\n").slice(-3).join("\n");
       throw new Error(`The microphone stopped unexpectedly (pw-record exit ${capture.signalCode ?? code}).${detail ? `\n${detail}` : ""}`);
     }
+  }
+
+  // Without a speech server the microphone has no purpose, even while nobody speaks.
+  private watchServer() {
+    void this.speech.exited.then(() => {
+      if (!this.stopping && !this.restarting) this.fail(new Error("The speech server stopped unexpectedly. Its log has the details."));
+    });
+  }
+
+  // Transcribes within a time limit. A stuck request returns null once the speech server runs again.
+  private async request(audio: Int16Array): Promise<string | null> {
+    try {
+      return await this.speech.transcribe(wav(audio), this.socket.data.language, this.stuckMs);
+    } catch (error) {
+      if (!(error instanceof DOMException && error.name === "TimeoutError")) throw error;
+    }
+    if (this.closed) return null;
+    this.send({ type: "notice", message: "The model got stuck and was restarted. Dictation continues." });
+    this.restarting = true;
+    try { await this.speech.restart(); } finally { this.restarting = false; }
+    this.watchServer();
+    return null;
   }
 
   // Reports the first failure only; one cause can surface in several places.
@@ -264,16 +292,22 @@ class Session {
         const final = this.finals.shift();
         if (final) {
           const started = performance.now();
-          const text = await this.speech.transcribe(wav(final.audio));
+          // A language hint makes Whisper's loops more likely, so a stuck utterance is retried without it. The last try has no
+          // limit: late text is better than lost text.
+          const text = (this.socket.data.language ? await this.request(final.audio) : null)
+            ?? (this.closed ? "" : await this.speech.transcribe(wav(final.audio), ""));
           const now = performance.now();
           this.send({ type: "final", text, ms: Math.round(now - started), lagMs: Math.round(now - final.spokenAt) });
           continue;
         }
         const audio = this.stopping ? null : this.utterances.current();
         if (!audio || audio.length - this.partialLength < PARTIAL_STEP) break;
-        this.partialLength = audio.length;
+        this.partialLength = Infinity;
         const started = performance.now();
-        const text = await this.speech.transcribe(wav(audio));
+        const text = await this.request(audio);
+        if (text === null) continue;
+        // Unchanged unless the utterance ended meanwhile.
+        if (this.partialLength === Infinity) this.partialLength = audio.length;
         this.send({ type: "partial", text, ms: Math.round(performance.now() - started) });
       }
     } catch (error) {
@@ -312,7 +346,8 @@ export class Dictation {
   private readonly sessions = new Set<Session>();
 
   constructor(readonly speech: SpeechServer, private readonly capture: (microphone: string | null) => string[] = pwRecord,
-    readonly microphones: () => Promise<{ microphones: Microphone[]; defaultName: string | null }> = listMicrophones) {}
+    readonly microphones: () => Promise<{ microphones: Microphone[]; defaultName: string | null }> = listMicrophones,
+    private readonly stuckMs = STUCK_MS) {}
 
   /** Whether a connected page is dictating. */
   get active(): boolean { return [...this.sessions].some(session => !session.closed); }
@@ -323,7 +358,7 @@ export class Dictation {
       socket.close(1000);
       return;
     }
-    const session = new Session(socket, this.speech, this.capture(socket.data.microphone || null), this.microphones,
+    const session = new Session(socket, this.speech, this.capture(socket.data.microphone || null), this.microphones, this.stuckMs,
       () => this.sessions.delete(session));
     this.sessions.add(session);
     socket.data.session = session;

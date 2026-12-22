@@ -74,7 +74,7 @@ function dashboard(loadMs = 80) {
   let pattern = "";
   const speech = new SpeechServer(flm.catalog, flm.cli, freePort());
   const dictation = new Dictation(speech, () => [process.execPath, `${import.meta.dir}/fixtures/capture.ts`, pids, pattern],
-    async () => ({ microphones: [{ name: "test-mic", label: "Test" }], defaultName: null }));
+    async () => ({ microphones: [{ name: "test-mic", label: "Test" }], defaultName: null }), 300);
   const started = startDashboard(flm, 0, dictation);
   dashboards.push(started);
   const url = started.server.url;
@@ -122,7 +122,7 @@ test("live text arrives provisional then final, and Stop turns the microphone of
   expect(session.events.some(event => event.type === "level" && event.speech)).toBe(true);
   expect(session.events.some(event => event.type === "partial")).toBe(true);
   // 300 ms before speech, 1.5 s of speech and the 600 ms pause.
-  expect(session.events.find(event => event.type === "final")).toMatchObject({ text: "2.4 s" });
+  expect(session.events.find(event => event.type === "final")).toMatchObject({ text: "2.4 s auto" });
   // The capture keeps sending speech, so Stop cuts the next utterance short once it has provisional text.
   await session.until(event => event.type === "partial" && session.events.indexOf(event) > session.events.findIndex(item => item.type === "final"));
   const pid = await capturePid();
@@ -136,6 +136,34 @@ test("live text arrives provisional then final, and Stop turns the microphone of
   expect(types.slice(finishing)).toContain("final");
   expect(types.indexOf("done")).toBe(types.length - 1);
   expect(speech.state(false).pid).not.toBeNull();
+});
+
+test("a chosen language reaches FLM with provisional and final text", async () => {
+  const { open, setPattern } = dashboard();
+  setPattern("0.5:0,1.5:8000,1:0");
+  const session = open("model=whisper-v3:turbo&language=ro");
+  await session.until(event => event.type === "final");
+  const texts = session.events.flatMap(event => event.type === "partial" || event.type === "final" ? [event.text] : []);
+  expect(texts.length).toBeGreaterThan(1);
+  expect(texts.every(text => text.endsWith(" ro"))).toBe(true);
+});
+
+test("a stuck model is restarted while the microphone keeps running, and the utterance is retried without the hint", async () => {
+  const { open, capturePid, setPattern, speech } = dashboard();
+  setPattern("0.5:0,1.5:8000,1:0");
+  const session = open("model=whisper-v3:turbo&language=stuck");
+  await session.until(event => event.type === "status" && event.status === "listening");
+  const server = speech.state(true).pid;
+  await session.until(event => event.type === "final");
+  expect(session.events.find(event => event.type === "final")).toMatchObject({ text: "2.4 s auto" });
+  expect(session.events.filter(event => event.type === "notice").length).toBe(2);
+  expect(session.events.some(event => event.type === "error")).toBe(false);
+  expect(speech.state(true).pid).not.toBe(server);
+  expect(alive(await capturePid())).toBe(true);
+  // The new server is watched like the first one.
+  process.kill(speech.state(true).pid!, "SIGKILL");
+  await session.closed;
+  expect(session.events.filter(event => event.type === "error").length).toBe(1);
 });
 
 test("closing the page stops the microphone, one page dictates at a time, and shutdown stops the speech server", async () => {

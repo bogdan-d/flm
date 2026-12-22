@@ -72,13 +72,23 @@ export class SpeechServer {
     });
   }
 
-  // Returns the text FLM recognizes in a WAV recording.
-  async transcribe(wav: Uint8Array<ArrayBuffer>): Promise<string> {
+  // Reloads the same model in a new process, the only way to end a transcription that is stuck: FLM works on after the client left.
+  async restart(): Promise<void> {
+    const model = this.model;
+    await this.serialize(() => this.process.stop());
+    if (model) await this.ensure(model);
+  }
+
+  // Returns the text FLM recognizes in a WAV recording. An empty language leaves detection to the model.
+  // Rejects with a TimeoutError after `limitMs`; the server is then still busy until it is restarted.
+  async transcribe(wav: Uint8Array<ArrayBuffer>, language: string, limitMs?: number): Promise<string> {
     const form = new FormData();
     form.set("file", new Blob([wav], { type: "audio/wav" }), "speech.wav");
     form.set("model", this.model ?? "");
     form.set("response_format", "json");
-    const response = await fetch(`http://127.0.0.1:${this.port}/v1/audio/transcriptions`, { method: "POST", body: form });
+    if (language) form.set("language", language);
+    const response = await fetch(`http://127.0.0.1:${this.port}/v1/audio/transcriptions`, { method: "POST", body: form,
+      signal: limitMs === undefined ? undefined : AbortSignal.timeout(limitMs) });
     const body: unknown = await response.json().catch(() => null);
     const field = (name: string) => typeof body === "object" && body !== null && name in body ? (body as Record<string, unknown>)[name] : undefined;
     const text = field("text");
