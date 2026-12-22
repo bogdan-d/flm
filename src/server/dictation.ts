@@ -1,12 +1,17 @@
 import type { ServerWebSocket } from "bun";
+import { FRAME, silero, toDecibels, type Detector } from "./silero.ts";
 import type { SpeechServer } from "./speech.ts";
 
 export const SAMPLE_RATE = 16_000;
-const FRAME = SAMPLE_RATE / 50; // 20 ms
-const frames = (ms: number) => Math.round(ms / 20);
+const FRAME_MS = FRAME / SAMPLE_RATE * 1000;
+const frames = (ms: number) => Math.ceil(ms / FRAME_MS);
+// Silero's recommended thresholds: speech starts at 0.5 and lasts until the probability falls below 0.35.
+const SPEECH_START = 0.5;
+const SPEECH_END = 0.35;
 // An utterance ends after this much silence; it is cut at its quietest moment when it grows too long for a quick re-transcription.
-const PAUSE_MS = 600;
-const MIN_SPEECH = frames(200);
+const PAUSE = frames(600);
+// Short enough to keep a lone "no": 200 ms dropped twice as many such words and little more noise.
+const MIN_SPEECH = frames(160);
 const PREROLL = frames(300);
 const MAX_LENGTH = frames(20_000);
 const CUT_SEARCH = frames(3_000);
@@ -20,7 +25,9 @@ const STUCK_MS = 4_000;
 export type Microphone = { name: string; label: string };
 export type DictationEvent =
   | { type: "status"; status: "loading" | "listening" | "finishing" }
-  | { type: "level"; db: number; speech: boolean }
+  // One for each 32 ms of audio. `speech` covers a whole utterance with its short pauses, `probability` only this moment;
+  // `bands` are loudness in dB from low to high frequencies.
+  | { type: "level"; db: number; speech: boolean; probability: number; bands: number[] }
   | { type: "partial"; text: string; ms: number }
   // `ms` is the FLM request alone; `lagMs` runs from the last voiced audio to this message, pause detection included.
   | { type: "final"; text: string; ms: number; lagMs: number }
@@ -29,13 +36,14 @@ export type DictationEvent =
   | { type: "done" };
 
 type Frame = { samples: Int16Array; db: number; voiced: boolean };
+type Level = Extract<DictationEvent, { type: "level" }>;
 // `sinceSpeechMs` runs from its last speech to the newest audio, so the time since the speaker said it is known.
 export type Utterance = { audio: Int16Array; sinceSpeechMs: number };
 
-function decibels(samples: Int16Array): number {
+function loudness(samples: Int16Array): number {
   let sum = 0;
   for (const sample of samples) sum += sample * sample;
-  return Math.max(-100, 10 * Math.log10(sum / samples.length / 32768 ** 2 || 1e-10));
+  return toDecibels(sum / samples.length / 32768 ** 2);
 }
 
 function join(parts: Int16Array[]): Int16Array {
@@ -45,54 +53,59 @@ function join(parts: Int16Array[]): Int16Array {
   return out;
 }
 
-// Splits 16 kHz mono audio into utterances at pauses. Speech is energy above an adaptive noise floor, so a steady background
-// does not count as speech.
+// Splits 16 kHz mono audio into utterances at pauses. The detector alone decides what is speech, so noise of any loudness is not.
 export class Utterances {
   private rest = new Int16Array(0);
   private frames: Frame[] = [];
+  private voiced = false;
   private speaking = false;
   private silence = 0;
   // The utterance in progress is the rest of one that was cut, so even a short last word belongs to it.
   private continued = false;
-  private floor: number | null = null;
 
-  push(samples: Int16Array): { ended: Utterance[]; db: number; speaking: boolean } {
+  constructor(private readonly detect: Detector) {}
+
+  push(samples: Int16Array): { ended: Utterance[]; levels: Level[] } {
     const audio = join([this.rest, samples]);
     const ended: Utterance[] = [];
-    let loudest = -100;
+    const levels: Level[] = [];
     let offset = 0;
     for (; offset + FRAME <= audio.length; offset += FRAME) {
       const frame = audio.slice(offset, offset + FRAME);
-      const db = decibels(frame);
-      loudest = Math.max(loudest, db);
-      // The floor follows quiet frames at once and rises by 2 dB a second, so gaps between words keep it near the background.
-      // It starts no higher than -50 dB, in case speech starts with the recording, and stays above -62 dB: below that the fixed
-      // -50 dB threshold decides anyway, and climbing back from digital silence would take noise for speech meanwhile.
-      this.floor = Math.max(-62, this.floor === null ? Math.min(db, -50) : Math.min(db, this.floor + 0.04));
-      const voiced = db > Math.max(this.floor + 12, -50);
-      this.frames.push({ samples: frame, db, voiced });
-      if (!this.speaking) {
-        if (voiced) { this.speaking = true; this.silence = 0; this.continued = false; }
-        else if (this.frames.length > PREROLL) this.frames.shift();
-        continue;
-      }
-      this.silence = voiced ? 0 : this.silence + 1;
-      if (this.silence >= frames(PAUSE_MS)) {
-        const preroll = this.frames.slice(-PREROLL);
-        const utterance = this.end(this.frames.length);
-        if (utterance) ended.push(utterance);
-        this.speaking = false;
-        this.frames = preroll;
-      } else if (this.frames.length >= MAX_LENGTH) {
-        let cut = this.frames.length - CUT_SEARCH;
-        for (let i = cut; i < this.frames.length; i++) if (this.frames[i]!.db < this.frames[cut]!.db) cut = i;
-        const utterance = this.end(cut);
-        if (utterance) ended.push(utterance);
-        this.continued = true;
-      }
+      const db = loudness(frame);
+      const { speech, bands } = this.detect(frame);
+      if (Number.isNaN(speech)) throw new Error("Speech detection failed.");
+      this.voiced = speech >= (this.voiced ? SPEECH_END : SPEECH_START);
+      this.frames.push({ samples: frame, db, voiced: this.voiced });
+      const utterance = this.advance();
+      if (utterance) ended.push(utterance);
+      levels.push({ type: "level", db: Math.round(db), speech: this.speaking, probability: Math.round(speech * 100) / 100, bands: bands.map(Math.round) });
     }
     this.rest = audio.slice(offset);
-    return { ended, db: loudest, speaking: this.speaking };
+    return { ended, levels };
+  }
+
+  // Takes in the newest frame and returns the utterance it ends, if any.
+  private advance(): Utterance | null {
+    if (!this.speaking) {
+      if (this.voiced) { this.speaking = true; this.silence = 0; this.continued = false; }
+      else if (this.frames.length > PREROLL) this.frames.shift();
+      return null;
+    }
+    this.silence = this.voiced ? 0 : this.silence + 1;
+    if (this.silence >= PAUSE) {
+      const preroll = this.frames.slice(-PREROLL);
+      const utterance = this.end(this.frames.length);
+      this.speaking = false;
+      this.frames = preroll;
+      return utterance;
+    }
+    if (this.frames.length < MAX_LENGTH) return null;
+    let cut = this.frames.length - CUT_SEARCH;
+    for (let i = cut; i < this.frames.length; i++) if (this.frames[i]!.db < this.frames[cut]!.db) cut = i;
+    const utterance = this.end(cut);
+    this.continued = true;
+    return utterance;
   }
 
   // Removes the first `count` frames and returns their audio, unless they hold too little speech to transcribe.
@@ -100,7 +113,7 @@ export class Utterances {
     const taken = this.frames.splice(0, count);
     if (taken.filter(frame => frame.voiced).length < (this.continued ? 1 : MIN_SPEECH)) return null;
     const lastVoiced = taken.findLastIndex(frame => frame.voiced);
-    return { audio: join(taken.map(frame => frame.samples)), sinceSpeechMs: (taken.length - 1 - lastVoiced + this.frames.length) * 20 };
+    return { audio: join(taken.map(frame => frame.samples)), sinceSpeechMs: (taken.length - 1 - lastVoiced + this.frames.length) * FRAME_MS };
   }
 
   // The utterance in progress, once it holds enough speech to transcribe.
@@ -112,7 +125,8 @@ export class Utterances {
   flush(): Utterance | null {
     if (!this.speaking) return null;
     this.speaking = false;
-    return this.end(this.frames.length);
+    const utterance = this.end(this.frames.length);
+    return utterance && { ...utterance, audio: join([utterance.audio, this.rest]) };
   }
 }
 
@@ -129,10 +143,11 @@ export function wav(samples: Int16Array): Uint8Array<ArrayBuffer> {
 }
 
 // Raw 16 kHz mono PCM on stdout, so audio never touches the disk. A chosen microphone never falls back to another one.
+// Without stdbuf, pw-record holds audio back until it has 128 ms of it, whatever latency it is asked for.
 export function pwRecord(microphone: string | null): string[] {
   const properties = { "application.name": "FLM dashboard", "node.description": "FLM dictation",
     ...(microphone ? { "node.dont-fallback": true, "node.dont-reconnect": true } : {}) };
-  return ["pw-record", "--raw", "--rate", String(SAMPLE_RATE), "--channels", "1", "--format", "s16",
+  return ["stdbuf", "-o0", "pw-record", "--raw", "--latency", `${FRAME_MS}ms`, "--rate", String(SAMPLE_RATE), "--channels", "1", "--format", "s16",
     "--properties", JSON.stringify(properties), ...(microphone ? ["--target", microphone] : []), "-"];
 }
 
@@ -166,7 +181,8 @@ export type DictationSocket = ServerWebSocket<{ model: string; microphone: strin
 // or the socket closing, whichever comes first.
 class Session {
   private capture: Bun.Subprocess<"ignore", "pipe", "pipe"> | null = null;
-  private readonly utterances = new Utterances();
+  // Exists once the microphone has been on.
+  private utterances: Utterances | null = null;
   // Finished utterances waiting for their final text, with the time their last speech was heard.
   private readonly finals: { audio: Int16Array; spokenAt: number }[] = [];
   // Audio length of the last provisional request; infinite while one is running or after one got stuck, until the next utterance.
@@ -180,7 +196,8 @@ class Session {
   readonly finished: Promise<void>;
 
   constructor(private readonly socket: DictationSocket, private readonly speech: SpeechServer, private readonly command: string[],
-    private readonly microphones: () => Promise<{ microphones: Microphone[] }>, private readonly stuckMs: number, onExit: () => void) {
+    private readonly microphones: () => Promise<{ microphones: Microphone[] }>, private readonly detector: () => Promise<Detector>,
+    private readonly stuckMs: number, onExit: () => void) {
     this.finished = this.run().finally(onExit);
   }
 
@@ -189,37 +206,41 @@ class Session {
   }
 
   private async run() {
-    let captured = false;
     try {
       this.send({ type: "status", status: "loading" });
       const { model, microphone } = this.socket.data;
       if (microphone && !(await this.microphones()).microphones.some(item => item.name === microphone)) {
         throw new Error("That microphone is no longer available. Refresh the list.");
       }
+      const detect = await this.detector().catch((cause: Error) => { throw new Error(`Cannot load the speech detector: ${cause.message}`); });
       // Stop does not wait for a load in progress; the model stays loaded for the next Start.
       await Promise.race([this.speech.ensure(model), this.stopped.promise]);
       if (!this.stopping && !this.closed) {
-        captured = true;
-        await this.record();
+        this.utterances = new Utterances(detect);
+        await this.record(this.utterances);
       }
     } catch (error) {
       this.fail(error);
     } finally {
       this.stop();
+      // Nothing may say the microphone is off while it is still closing.
+      await this.capture?.exited;
     }
-    if (captured && !this.closed) {
+    if (this.utterances && !this.closed) {
       // The microphone is off; finish transcribing what was said before closing.
       this.send({ type: "status", status: "finishing" });
       const rest = this.utterances.flush();
       this.queue(rest ? [rest] : []);
       do await this.pump(); while (this.finals.length);
     }
+    // The speech server's exit watcher keeps this session reachable; let go of the detector and the audio.
+    this.utterances = null;
     this.send({ type: "done" });
     if (!this.closed) this.socket.close(1000);
   }
 
   // Runs the microphone until Stop, a failure or the socket closing ends it.
-  private async record() {
+  private async record(utterances: Utterances) {
     const capture = Bun.spawn(this.command, { stdin: "ignore", stdout: "pipe", stderr: "pipe" });
     this.capture = capture;
     this.send({ type: "status", status: "listening" });
@@ -232,8 +253,8 @@ class Session {
       const bytes: Uint8Array = odd === null ? chunk : new Uint8Array([odd, ...chunk]);
       odd = bytes.length % 2 ? bytes[bytes.length - 1]! : null;
       const samples = new Int16Array(bytes.slice(0, bytes.length - (bytes.length % 2)).buffer);
-      const { ended, db, speaking } = this.utterances.push(samples);
-      this.send({ type: "level", db: Math.round(db), speech: speaking });
+      const { ended, levels } = utterances.push(samples);
+      for (const level of levels) this.send(level);
       this.queue(ended);
       void this.pump();
     }
@@ -259,10 +280,11 @@ class Session {
       if (!(error instanceof DOMException && error.name === "TimeoutError")) throw error;
     }
     if (this.closed) return null;
-    this.send({ type: "notice", message: "The model got stuck and was restarted. Dictation continues." });
+    this.send({ type: "notice", message: "The model got stuck and was restarted. No finished speech is lost." });
     this.restarting = true;
     try { await this.speech.restart(); } finally { this.restarting = false; }
     this.watchServer();
+    if (!this.stopping) this.send({ type: "status", status: "listening" });
     return null;
   }
 
@@ -300,7 +322,7 @@ class Session {
           this.send({ type: "final", text, ms: Math.round(now - started), lagMs: Math.round(now - final.spokenAt) });
           continue;
         }
-        const audio = this.stopping ? null : this.utterances.current();
+        const audio = this.stopping ? null : this.utterances?.current();
         if (!audio || audio.length - this.partialLength < PARTIAL_STEP) break;
         this.partialLength = Infinity;
         const started = performance.now();
@@ -347,7 +369,7 @@ export class Dictation {
 
   constructor(readonly speech: SpeechServer, private readonly capture: (microphone: string | null) => string[] = pwRecord,
     readonly microphones: () => Promise<{ microphones: Microphone[]; defaultName: string | null }> = listMicrophones,
-    private readonly stuckMs = STUCK_MS) {}
+    private readonly detector: () => Promise<Detector> = silero, private readonly stuckMs = STUCK_MS) {}
 
   /** Whether a connected page is dictating. */
   get active(): boolean { return [...this.sessions].some(session => !session.closed); }
@@ -358,8 +380,8 @@ export class Dictation {
       socket.close(1000);
       return;
     }
-    const session = new Session(socket, this.speech, this.capture(socket.data.microphone || null), this.microphones, this.stuckMs,
-      () => this.sessions.delete(session));
+    const session = new Session(socket, this.speech, this.capture(socket.data.microphone || null), this.microphones, this.detector,
+      this.stuckMs, () => this.sessions.delete(session));
     this.sessions.add(session);
     socket.data.session = session;
   }

@@ -128,15 +128,35 @@ Verified on 2026-10-17: the native catalog exposed 44 models with complete packa
 
 ## Live dictation
 
-Open **Dictation** in the navigation, or visit **http://127.0.0.1:9097/dictation**, to speak into a microphone and watch the text appear. Choose a downloaded speech model and a microphone (**System default** follows PipeWire's default source), then press **Start**. **Language** tells Whisper what you speak instead of letting it guess; Parakeet always detects the language itself, so the choice is off for it. Text that can still change is shown grey and in italics; it becomes final after each pause. The level meter shows the microphone's loudness and whether it counts as speech, so silence (a low level) is easy to tell from a microphone that delivers nothing (**No audio**). The latency readout shows the last and average time of each provisional and final request, and how long after you stop speaking the final text appears, so models can be compared. **Copy** and **Clear** act on the final text. **Stop** turns the microphone off at once and then finishes the words already spoken; during a model load it cancels the start, and the model stays loaded for the next one.
+Open **Dictation** in the navigation, or visit **http://127.0.0.1:9097/dictation**, to speak into a microphone and watch the text appear. Choose a downloaded speech model and a microphone (**System default** follows PipeWire's default source), then press **Start**. **Language** tells Whisper what you speak instead of letting it guess; Parakeet always detects the language itself, so the choice is off for it. Text that can still change is shown grey and in italics; it becomes final after each pause. The [sphere](#the-sphere) shows whether the microphone is on and takes the shape of your voice while you speak; under it stand the loudness in dB and whether it counts as speech, so silence (a low level) is easy to tell from a microphone that delivers nothing (**No audio**). The latency readout shows the last and average time of each provisional and final request, and how long after you stop speaking the final text appears, so models can be compared. **Copy** and **Clear** act on the final text. **Stop** turns the microphone off at once and then finishes the words already spoken; during a model load it cancels the start, and the model stays loaded for the next one.
 
-The microphone is on only between Start and Stop, shown by a red banner and the header status; the recording stream is called `FLM dictation` in PipeWire. Closing the page or losing the connection turns it off, and so does stopping the dashboard or a crash of the speech server. One page dictates at a time. Audio stays in memory: it goes from `pw-record` through a pipe to the dashboard and from there to FLM, which kept it in memory too (no file was opened during a transcription under `strace`, 2026-12-22). Neither audio nor transcripts are stored or logged; FLM's speech server is started without `FLM_LOG_CONTENT` and `FLM_LOG_RAW_OUTPUT` even when the dashboard has them.
+The microphone is on only between Start and Stop, shown by a red banner, the header status and the red circle around the sphere; the recording stream is called `FLM dictation` in PipeWire. Closing the page or losing the connection turns it off, and so does stopping the dashboard or a crash of the speech server. One page dictates at a time. Audio stays in memory: it goes from `pw-record` through a pipe to the dashboard and from there to FLM, which kept it in memory too (no file was opened during a transcription under `strace`, 2026-12-22). Neither audio nor transcripts are stored or logged; FLM's speech server is started without `FLM_LOG_CONTENT` and `FLM_LOG_RAW_OUTPUT` even when the dashboard has them.
+
+### The sphere
+
+The sphere is a standing wave, like the figures sand draws on a vibrating plate. Each of six frequency bands excites its own vibration mode, so a low vowel makes broad lobes, an "s" makes fine ripples, and quiet speech only bends the lines. Speech probability scales the movement, so noise that is not speech merely ruffles the surface.
+
+| State | Circle | Sphere |
+|---|---|---|
+| Microphone off | Faint | Dark, turning slowly |
+| Loading the speech model | Teal arc running around | A scan line draws the figure again and again |
+| Listening | Solid red | Lit teal, red light from below |
+| Speech | Solid red | Changes shape with the voice, bright lines |
+| Restarting the speech model | Solid red | Torn into slices that jump |
+| Finishing the text | Teal arc running around | Keeps a gentle shape without the red light |
+| Stopped by an error | Faint | Broken into still slices with dim red lines |
+
+The state is always written below the sphere too, and the whole element is a `meter` with the level as text for screen readers. With **reduced motion** set in the system, the sphere keeps its shape and position and only its brightness follows the voice. It is one WebGL2 fragment shader ([src/client/orb.ts](src/client/orb.ts)) without a graphics library. Without WebGL, or while a graphics driver recovers from a reset, a plain disc replaces it and everything else keeps working.
 
 ### How it works
 
-The dashboard records the microphone itself with `pw-record` (16 kHz mono PCM on stdout), so the browser and the desktop window behave the same: WebKitGTK disables `getUserMedia` unless the host enables `enable-media-stream` and answers permission requests, and the prebuilt libwebview does neither. The page holds a WebSocket to `/api/dictation`; it carries the level, the text and the Stop command, and closing it stops the recording. The handshake must come from the dashboard's own origin, like every control request, so another website cannot start the microphone or read transcripts, and the page stays empty inside another site's frame. A chosen microphone is recorded with `node.dont-fallback` and `node.dont-reconnect`, so if it disappears the recording stops with an error instead of switching to another microphone.
+The dashboard records the microphone itself with `pw-record` (16 kHz mono PCM on stdout), so the browser and the desktop window behave the same: WebKitGTK disables `getUserMedia` unless the host enables `enable-media-stream` and answers permission requests, and the prebuilt libwebview does neither. The page holds a WebSocket to `/api/dictation`; it carries the level, the text and the Stop command, and closing it stops the recording. The level is one message of about 90 bytes for each 32 ms of audio (31 a second): loudness, speech probability and the loudness of the six bands. No audio is sent to the page. The handshake must come from the dashboard's own origin, like every control request, so another website cannot start the microphone or read transcripts, and the page stays empty inside another site's frame. A chosen microphone is recorded with `node.dont-fallback` and `node.dont-reconnect`, so if it disappears the recording stops with an error instead of switching to another microphone.
 
-The dashboard splits the audio into utterances at pauses of 600 ms, counting as speech what is 12 dB above an adaptive noise floor. While you speak it sends the whole utterance so far to FLM again whenever 300 ms of new audio has arrived, with at most one request in flight, and shows the result as provisional text. At a pause it transcribes the finished utterance once more as final text. An utterance without a pause is cut after 20 seconds at its quietest moment in the last 3 seconds. FLM itself has no live microphone endpoint: the `realtime-transcription` label in the catalog belongs to Lemonade, whose `/realtime` WebSocket does the same kind of VAD and interim re-transcription on top of a file endpoint.
+`pw-record` runs under `stdbuf -o0`: on its own it holds audio back until it has 128 ms of it, whatever latency it is asked for, so the sphere would move only 8 times a second. Unbuffered, audio arrives every 21 ms.
+
+[Silero VAD](https://github.com/snakers4/silero-vad) decides what is speech, from the sound itself rather than its loudness, so most hiss, hum, clicks and breaths are ignored and quiet speech is still heard; the measurements below show how often it errs. It gives a probability for each 32 ms of audio. Speech starts at 0.5 and lasts until the probability falls below 0.35, the thresholds Silero recommends, and an utterance with less than 160 ms of speech is dropped, unless it is the rest of a longer one that was cut. A failure of the detector stops the recording with an error. The network is small enough to run in plain TypeScript ([src/server/silero.ts](src/server/silero.ts)): `onnxruntime-node` would unpack to about 308 MB and `onnxruntime-web` to about 151 MB for a 1.2 MB model. The weights are `silero_vad_16k.safetensors` from [release v6.3](https://github.com/snakers4/silero-vad/tree/v6.3/src/silero_vad/data) (commit `63d4a2a7`), unchanged, SHA-256 `64cf7fecff23d5f1c4053940a94290b21959efae78b32b6e535f69758591797d`, under the MIT license kept next to them in [assets/silero-vad](assets/silero-vad). Nothing is downloaded at run time.
+
+The dashboard splits the audio into utterances at pauses of 600 ms. While you speak it sends the whole utterance so far to FLM again whenever 300 ms of new audio has arrived, with at most one request in flight, and shows the result as provisional text. At a pause it transcribes the finished utterance once more as final text. An utterance without a pause is cut after 20 seconds at its quietest moment in the last 3 seconds. FLM itself has no live microphone endpoint: the `realtime-transcription` label in the catalog belongs to Lemonade, whose `/realtime` WebSocket does the same kind of VAD and interim re-transcription on top of a file endpoint.
 
 Speech models run in a second FLM server, `flm serve -a <model> --port 52640`, owned by the dashboard, so trying one never reloads the chat model on port 52625 and never changes Pi's configuration. Both servers share the NPU. The speech server starts with the first dictation, switches model when you choose another one, and stays loaded for the next Start until **Stop speech server** or the dashboard exits. Its log is shown on the page. Closing the desktop window stops an idle dashboard and its speech server, unless another page is still dictating.
 
@@ -144,7 +164,7 @@ Speech models run in a second FLM server, `flm serve -a <model> --port 52640`, o
 
 ### Measured results
 
-Measured on 2026-12-22 with FLM 1.0.17 on Strix Halo (NPU power mode Default, chat server stopped) through a test dashboard, real `pw-record` and the real FLM speech server. The microphone was a PipeWire playback stream of known recordings (no audio device was created and no real microphone was used): nine LibriSpeech test-clean utterances in English (58 s) and twelve clips from the `eduardem/romanian-speech-v2` dataset in Romanian (81 s), joined with 1.2-second pauses, with pink noise at about -70 dBFS mixed in as a microphone noise floor. Word error rates count punctuation-free words, Romanian diacritics included.
+The first table and the notes below it were measured on 2026-12-22 with loudness-based speech detection, before Silero VAD replaced it; the [comparison](#silero-vad-against-loudness) after them shows what that changed. FLM 1.0.17 ran on Strix Halo (NPU power mode Default, chat server stopped) through a test dashboard, real `pw-record` and the real FLM speech server. The microphone was a PipeWire playback stream of known recordings (no audio device was created and no real microphone was used): nine LibriSpeech test-clean utterances in English (58 s) and twelve clips from the `eduardem/romanian-speech-v2` dataset in Romanian (81 s), joined with 1.2-second pauses, with pink noise at about -70 dBFS mixed in as a microphone noise floor. Word error rates count punctuation-free words, Romanian diacritics included.
 
 | | parakeet-tdt-v3:0.6b | whisper-v3:turbo |
 |---|---|---|
@@ -164,7 +184,32 @@ Measured on 2026-12-22 with FLM 1.0.17 on Strix Halo (NPU power mode Default, ch
 - One Parakeet provisional result during the English run was a runaway repetition (`a little bit of a little bit of …`); the final text for that utterance was correct.
 - Long speech without pauses is cut into 20-second utterances. Each provisional request then sends up to 20 seconds of audio: up to 110 ms with Parakeet and 2.2 s with Whisper. A cut can fall inside a word when no quieter moment exists.
 
-The user tried the page with their own microphone on 2026-12-22 and it worked; the figures above come only from the test recordings. The page in the native desktop window was not checked separately. The page was checked in headless Chromium at 1280 and 390 pixels wide, started with the keyboard.
+The user tried the page with their own microphone on 2026-12-22, before Silero VAD and the sphere were added, and it worked; all figures here come only from test recordings.
+
+#### Silero VAD against loudness
+
+Measured on 2026-12-22 on the same machine (system profile balanced), old and new version on the same recordings. Utterances are what the dashboard sends to the speech model; for noise each one is a mistake.
+
+| Recordings | Loudness | Silero VAD |
+|---|---|---|
+| 120 clips of everyday sounds, 10 minutes (ESC-50: typing, breaths, clicks, knocks, rain, vacuum cleaner, …) | 134 utterances | 16, from coughs, sneezes, laughter, a dog, a baby, sipping and a clock |
+| 100 one-second background noises (Speech Commands) | 82 utterances | 0 |
+| 90 seconds of instrumental music | 9 utterances | 3, all from one piece |
+| Live, 51 s of noise only, Whisper | 10 invented texts such as `Thank you.` and `Продолжение следует...`, model stuck twice | nothing sent |
+| 24 sentences at -56 dB, very quiet | 18 missed | 0 missed |
+| 400 single words ("yes", "no") at normal loudness / at -42 dB | 6 / 20 lost | 7 / 7 lost |
+| Live English word errors, both models (132 words) | 1 | 1 |
+| Live Romanian word errors (118 words): Parakeet / Whisper | 17 / 8 | 20 / 7 |
+| The same with digital silence between words: Parakeet / Whisper | 16 / 13 | 18 / 16 |
+| Parakeet on 100 other Romanian sentences (1,698 words), with a noise floor / with digital silence | 12.4% / 22.4% | 12.2% / 21.2% |
+| Final text after the speaker stops, median: Parakeet / Whisper | 0.65–0.68 s / 2.1–2.6 s | 0.66–0.68 s / 2.2–2.7 s |
+
+- The live Romanian differences are small, from one error fewer to three more, and larger samples do not confirm them: Parakeet showed none on 100 further sentences, and Whisper made 12 errors instead of 11 on 16 of those (256 words).
+- Digital silence between words costs accuracy with either detector and either model; it nearly doubles Parakeet's Romanian errors. Mixing faint noise into the audio before transcription lowered them from 21.2% to 18.0%, but made almost as many sentences worse as better, so the dashboard does not do it.
+- Coughs, laughter and similar voice-like sounds can still pass as speech for a moment, and singing probably does.
+- The TypeScript network matches the official ONNX model with ONNX Runtime 1.32.0: over 30,780 frames of speech, noise and music the largest difference in probability was 0.000009, and no frame changed sides at either threshold. A test keeps checking this on a short recording. One 32 ms frame takes 0.35 ms (99th percentile 0.5 ms), about 1% of a CPU core.
+- The sphere takes about 0.2 ms of GPU time a frame at 1280×880. The whole browser used 0.3% of the GPU and 5% of a CPU core with the microphone off (20 frames a second), and 1.4% and 10% during speech (60 frames a second); a double-density screen raises the GPU share to 2.2%. The same page without the sphere used 0.7% and 14% during speech, because of the fallback disc and the blinking dot. A hidden or minimized page draws nothing.
+- The page was checked in headless Chromium at 1280 and 390 pixels wide, and in WebKitGTK 6.0 through the desktop app's own libwebview on a private virtual display, where it ran at 60 frames a second with about 1% of the GPU.
 
 ### Other speech models
 
@@ -217,11 +262,11 @@ src/
   client/            # React pages, HTML entry points, and Tailwind styles
     components/      # Shared navigation, logs, and model details
 tests/
-  fixtures/          # Controlled child processes for lifecycle tests
+  fixtures/          # Controlled child processes for lifecycle tests, and a sentence of public-domain speech
 bench/               # Version-to-version FLM benchmark and its results
 examples/            # Pi provider configuration
 research/            # Notes on setups tested but not in use (Sweep Next-Edit in VS Code)
-assets/              # Launcher icon
+assets/              # Launcher icon and Silero VAD weights
 ```
 
 Bun bundles the HTML entry points in `src/client/` when the server imports them. Each page mounts its own React root; navigation uses ordinary links, without a client router. `bunfig.toml` enables `bun-plugin-tailwind`, and `src/client/dashboard.css` defines the theme and common control styles. No separate build step is required.
