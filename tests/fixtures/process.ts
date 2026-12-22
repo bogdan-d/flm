@@ -5,6 +5,7 @@ if (args.includes("list")) {
   console.log(JSON.stringify({ models: [
     { model: "qwen3.5:9b", installed: true, default_context_length: 32768, vlm: true },
     { model: "qwen3:0.6b", installed: false, default_context_length: 32768, details: { family: "qwen3", think: false, think_toggleable: true, parameter_size: "0.6B", quantization_level: "Q4_1" } },
+    { model: "whisper-v3:turbo", installed: true, default_context_length: 448, asr: true, label: ["audio", "realtime-transcription", "transcription"] },
   ] }));
 } else if (args.includes("pull")) {
   if (process.env.TEST_IGNORE_TERM === "1") process.on("SIGTERM", () => {});
@@ -21,5 +22,11 @@ if (args.includes("list")) {
   console.error("child stderr");
   if (process.env.TEST_EXIT === "1") process.exit(7);
   if (process.env.TEST_LOG_FLOOD === "1") console.log("x".repeat(200_000));
-  setTimeout(() => Bun.serve({ hostname: "127.0.0.1", port, fetch: () => Response.json({}) }), 80);
+  // A transcription reports how much audio it received, so tests can tell utterances apart.
+  setTimeout(() => Bun.serve({ hostname: "127.0.0.1", port, async fetch(request) {
+    if (new URL(request.url).pathname !== "/v1/audio/transcriptions") return Response.json({});
+    const file = (await request.formData()).get("file");
+    const seconds = file instanceof Blob ? (file.size - 44) / 32000 : 0;
+    return Response.json({ text: `${seconds.toFixed(1)} s` });
+  } }), Number(process.env.TEST_LOAD_MS ?? 80));
 }

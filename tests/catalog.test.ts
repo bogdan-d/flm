@@ -1,5 +1,8 @@
 import { expect, test } from "bun:test";
-import { contextDetails, parseCatalog } from "../src/server/model-catalog.ts";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { contextDetails, packagePresent, parseCatalog } from "../src/server/model-catalog.ts";
 
 // Relevant fields captured from FLM 1.0.9 catalogs. Tests exercise our interpretation.
 const qwen = { model: "qwen3.6-moe:35b-a3b", installed: false, default_context_length: 32768,
@@ -62,4 +65,27 @@ test("rejects malformed command tags and ignores untrusted metadata link origins
   const [model] = parseCatalog({ models: [{ ...qwen, file_url: "http://127.0.0.1/private", url: "javascript:alert(1)" }] }, null);
   expect(model?.sourceUrl).toBeNull();
   expect(model?.configUrl).toBeNull();
+});
+
+test("a model FLM lists as missing counts as installed only when every packaged file is on disk at its packaged size", () => {
+  // FLM 1.0.17 reports Parakeet v3 missing because its config.json has no flm_version.
+  const parakeet = { model: "parakeet-tdt-v3:0.6b", installed: false, default_context_length: 4096, asr: true, label: ["audio", "transcription"],
+    files: ["config.json", "model.safetensors"], file_url: "https://huggingface.co/api/models/FastFlowLM/Parakeet-TDT-0.6B-v3-NPU2/tree/main" };
+  const info = { [parakeet.model]: [{ path: "config.json", size: 4 }, { path: "model.safetensors", size: 8 }] };
+  const root = mkdtempSync(join(tmpdir(), "flm-catalog-test-"));
+  const folder = join(root, "models", "Parakeet-TDT-0.6B-v3-NPU2");
+  const installed = () => parseCatalog({ models: [parakeet] }, info, (name, files) => packagePresent(root, name, files))[0]?.installed;
+  try {
+    mkdirSync(folder, { recursive: true });
+    writeFileSync(join(folder, "config.json"), "{ }\n");
+    writeFileSync(join(folder, "model.safetensors.part"), "1234");
+    expect(installed()).toBe(false);
+    writeFileSync(join(folder, "model.safetensors"), "1234");
+    expect(installed()).toBe(false);
+    writeFileSync(join(folder, "model.safetensors"), "12345678");
+    expect(installed()).toBe(true);
+    // Only speech models: a chat model's draft package can be complete while its base model is missing.
+    expect(parseCatalog({ models: [{ ...parakeet, label: ["speculative"] }] }, info, () => true)[0]?.installed).toBe(false);
+    expect(parseCatalog({ models: [parakeet] }, null, (name, files) => packagePresent(root, name, files))[0]?.installed).toBe(false);
+  } finally { rmSync(root, { recursive: true, force: true }); }
 });

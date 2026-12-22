@@ -5,6 +5,7 @@ import { chmodSync, mkdirSync, readdirSync, rmSync, writeFileSync } from "node:f
 import { homedir } from "node:os";
 import { join } from "node:path";
 import type { DashboardState } from "./server/flm.ts";
+import type { SpeechState } from "./server/speech.ts";
 
 // Window class, desktop file name and systemd unit; the first two must match for the taskbar to show the app's icon.
 const APP_ID = "flm-dashboard";
@@ -12,11 +13,21 @@ const ROOT = join(import.meta.dir, "..");
 const port = Number(process.env.DASHBOARD_PORT ?? 9097);
 const url = `http://127.0.0.1:${port}`;
 
-async function state(): Promise<DashboardState | null> {
+async function get<T>(path: string): Promise<T | null> {
   try {
-    const response = await fetch(`${url}/api/state`, { signal: AbortSignal.timeout(1000) });
-    return response.ok ? await response.json() as DashboardState : null;
+    const response = await fetch(`${url}${path}`, { signal: AbortSignal.timeout(1000) });
+    return response.ok ? await response.json() as T : null;
   } catch { return null; }
+}
+const state = () => get<DashboardState>("/api/state");
+
+// Dictation in the closed window ends when its socket closes; one still running after that belongs to another page.
+async function dictating(): Promise<boolean> {
+  for (let i = 0; i < 10; i++) {
+    if (!(await get<SpeechState>("/api/speech"))?.dictating) return false;
+    await Bun.sleep(100);
+  }
+  return true;
 }
 
 function notify(summary: string, body: string) {
@@ -85,11 +96,12 @@ async function open(): Promise<void> {
   webview.webview_navigate(view, cString(url));
   webview.webview_run(view);
 
-  // The window closed. A running FLM keeps serving; an idle dashboard started as the service is stopped.
+  // The window closed. A running FLM keeps serving; an idle dashboard started as the service is stopped, which also stops
+  // its speech server. Dictation in another page keeps it running.
   instance.release();
   const current = await state();
   if (current?.pid) notify("FLM keeps running", `${current.preload ?? "The server"} is still serving on ${current.apiUrl}. Open FLM to stop it.`);
-  else if (!instance.others() && systemctl("is-active", "--quiet", APP_ID)) systemctl("stop", APP_ID);
+  else if (!instance.others() && !(await dictating()) && systemctl("is-active", "--quiet", APP_ID)) systemctl("stop", APP_ID);
   process.exit(0);
 }
 

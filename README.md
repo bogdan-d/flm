@@ -14,7 +14,7 @@ Open **http://127.0.0.1:9097**, or use the [desktop app](#desktop-app). Choose a
 
 The default settings match the Pi example: each model's default context (128K for Qwen4), original image resolution, CORS disabled, and the API at `http://127.0.0.1:52625/v1`. A context override applies to every model subsequently loaded; FLM 1.0.16 accepted 256K for Qwen4 without a warning although its documented maximum is 128K. Match Pi's `contextWindow` to the actual server allowance. Preloading does not lock the server to that model; API requests can switch models.
 
-The preload selector shows installed conversational models. Use **Refresh models** after a download. The model storage root is inherited from `FLM_MODEL_PATH`, falling back to `~/models/flm`. FLM stores weights under its `models/` subdirectory. Native-audio conversational models remain eligible for preload. Standalone speech-to-text models (Whisper, R2T2, Cohere Transcribe), decision models (`d3`, `d1-omni`, which FLM serves with `--decision`), and embedding models are separate types, classified by the labels in `flm list --json`.
+The preload selector shows installed conversational models. Use **Refresh models** after a download. The model storage root is inherited from `FLM_MODEL_PATH`, falling back to `~/models/flm`. FLM stores weights under its `models/` subdirectory. Native-audio conversational models remain eligible for preload. Standalone speech-to-text models (Parakeet, Whisper, R2T2, Cohere Transcribe), which the [Dictation](#live-dictation) page uses, decision models (`d3`, `d1-omni`, which FLM serves with `--decision`), and embedding models are separate types, classified by the labels in `flm list --json`.
 
 **Startup hang on older FLM:** FLM opens the API port before a preload finishes loading; requests sent in that window wait and are answered once the model is loaded. Up to at least 1.0.14, a client that gave up on a connection during that time left the server unable to accept any more ([ROCm/FastFlowLM#762](https://github.com/ROCm/FastFlowLM/issues/762)). The issue's SIGSTOP/reset/SIGCONT repro, run on 2026-12-22, hangs 1.0.9 and 1.0.14 on the first cycle but passes three cycles on both 1.0.16 and 1.0.17; 1.0.15 was not tested. The issue is still open and its proposed fix ([#1120](https://github.com/ROCm/FastFlowLM/pull/1120)) was closed unmerged, so the release notes do not confirm the fix. The dashboard's readiness check never gives up on a connection, so it works on the affected versions too.
 
@@ -38,7 +38,7 @@ bun src/desktop.ts install
 
 The launcher runs this checkout with the `bun` on your `PATH`, so run the install again after moving the repository. On Arch the window needs `webkitgtk-6.0`; the library comes prebuilt with the `webview-bun` package.
 
-If no dashboard answers on its port, the app starts one as the transient user service `flm-dashboard` (`systemd-run --user`), passing on `PATH`, `DASHBOARD_PORT`, `PI_AGENT_DIRS`, `XDG_CACHE_HOME` and `FLM_*` variables. An already running dashboard, including one started with `bun run start`, is reused. Closing the window while FLM runs leaves it serving and shows a notification; open the app again to stop it. Closing the last window while FLM is stopped also stops the service. A dashboard started from a terminal is never stopped by the app. The service's output goes to `journalctl --user -u flm-dashboard`. Without lingering (`loginctl show-user $USER -p Linger`), the user manager stops the service, and FLM with it, after you log out.
+If no dashboard answers on its port, the app starts one as the transient user service `flm-dashboard` (`systemd-run --user`), passing on `PATH`, `DASHBOARD_PORT`, `PI_AGENT_DIRS`, `XDG_CACHE_HOME` and `FLM_*` variables. An already running dashboard, including one started with `bun run start`, is reused. Closing the window while FLM runs leaves it serving and shows a notification; open the app again to stop it. Closing the last window while FLM is stopped also stops the service, and with it the speech server of [live dictation](#live-dictation), unless another page is still dictating. A dashboard started from a terminal is never stopped by the app. The service's output goes to `journalctl --user -u flm-dashboard`. Without lingering (`loginctl show-user $USER -p Linger`), the user manager stops the service, and FLM with it, after you log out.
 
 The window has no saved size or fullscreen shortcut, and a second launch opens a second window on the same dashboard. Checked on 2026-12-14 on KDE Plasma (Wayland): first launch started the service, closing with FLM stopped ended it, closing with FLM serving left it running, and reopening reattached to the same dashboard process.
 
@@ -126,6 +126,57 @@ Closing the browser tab does not cancel a pull. Exiting the Bun dashboard cancel
 
 Verified on 2026-10-17: the native catalog exposed 44 models with complete packaged file totals. Context inspection returned config ceilings or documented fixed limits for 43, and Unknown for Whisper, whose speech decoder does not expose the same language-context fields. Browser checks covered filters, context inspection, mobile layout, and downloading the previously missing `qwen3:0.6b` model. FLM completed and verified all four files, the page changed its status to Installed, and it appeared in the server preload selector. That approximately 695 MB download was retained. Cancellation, failure, concurrent-pull rejection, and shutdown cleanup were tested with controlled child processes; a real interrupted network download/resume was not exercised.
 
+## Live dictation
+
+Open **Dictation** in the navigation, or visit **http://127.0.0.1:9097/dictation**, to speak into a microphone and watch the text appear. Choose a downloaded speech model and a microphone (**System default** follows PipeWire's default source), then press **Start**. Text that can still change is shown grey and in italics; it becomes final after each pause. The level meter shows the microphone's loudness and whether it counts as speech, so silence (a low level) is easy to tell from a microphone that delivers nothing (**No audio**). The latency readout shows the last and average time of each provisional and final request, and how long after you stop speaking the final text appears, so models can be compared. **Copy** and **Clear** act on the final text. **Stop** turns the microphone off at once and then finishes the words already spoken; during a model load it cancels the start, and the model stays loaded for the next one.
+
+The microphone is on only between Start and Stop, shown by a red banner and the header status; the recording stream is called `FLM dictation` in PipeWire. Closing the page or losing the connection turns it off, and so does stopping the dashboard or a crash of the speech server. One page dictates at a time. Audio stays in memory: it goes from `pw-record` through a pipe to the dashboard and from there to FLM, which kept it in memory too (no file was opened during a transcription under `strace`, 2026-12-22). Neither audio nor transcripts are stored or logged; FLM's speech server is started without `FLM_LOG_CONTENT` and `FLM_LOG_RAW_OUTPUT` even when the dashboard has them.
+
+### How it works
+
+The dashboard records the microphone itself with `pw-record` (16 kHz mono PCM on stdout), so the browser and the desktop window behave the same: WebKitGTK disables `getUserMedia` unless the host enables `enable-media-stream` and answers permission requests, and the prebuilt libwebview does neither. The page holds a WebSocket to `/api/dictation`; it carries the level, the text and the Stop command, and closing it stops the recording. The handshake must come from the dashboard's own origin, like every control request, so another website cannot start the microphone or read transcripts, and the page stays empty inside another site's frame. A chosen microphone is recorded with `node.dont-fallback` and `node.dont-reconnect`, so if it disappears the recording stops with an error instead of switching to another microphone.
+
+The dashboard splits the audio into utterances at pauses of 600 ms, counting as speech what is 12 dB above an adaptive noise floor. While you speak it sends the whole utterance so far to FLM again whenever 300 ms of new audio has arrived, with at most one request in flight, and shows the result as provisional text. At a pause it transcribes the finished utterance once more as final text. An utterance without a pause is cut after 20 seconds at its quietest moment in the last 3 seconds. FLM itself has no live microphone endpoint: the `realtime-transcription` label in the catalog belongs to Lemonade, whose `/realtime` WebSocket does the same kind of VAD and interim re-transcription on top of a file endpoint.
+
+Speech models run in a second FLM server, `flm serve -a <model> --port 52640`, owned by the dashboard, so trying one never reloads the chat model on port 52625 and never changes Pi's configuration. Both servers share the NPU. The speech server starts with the first dictation, switches model when you choose another one, and stays loaded for the next Start until **Stop speech server** or the dashboard exits. Its log is shown on the page. Closing the desktop window stops an idle dashboard and its speech server, unless another page is still dictating.
+
+`flm list --json` reports `parakeet-tdt-v3:0.6b` as not installed on FLM 1.0.17 because its published `config.json` has no `flm_version` ("version 0.0.0 < 1.0.17"), yet FLM loads and runs it. The dashboard therefore also counts a speech model as installed when its folder holds every packaged file listed in `model_info.json` at its packaged size; partial downloads keep a `.part` suffix and do not count. FLM re-checks the Parakeet v3 files on every start because of the same warning, which is part of its 7-second load.
+
+### Measured results
+
+Measured on 2026-12-22 with FLM 1.0.17 on Strix Halo (NPU power mode Default, chat server stopped) through a test dashboard, real `pw-record` and the real FLM speech server. The microphone was a PipeWire playback stream of known recordings (no audio device was created and no real microphone was used): nine LibriSpeech test-clean utterances in English (58 s) and twelve clips from the `eduardem/romanian-speech-v2` dataset in Romanian (81 s), joined with 1.2-second pauses, with pink noise at about -70 dBFS mixed in as a microphone noise floor. Word error rates count punctuation-free words, Romanian diacritics included.
+
+| | parakeet-tdt-v3:0.6b | whisper-v3:turbo |
+|---|---|---|
+| Model load (cold) | 7 s | 0.7 s |
+| Provisional request, median | 49 ms (English), 53 ms (Romanian) | 0.9 s (English), 1.1 s (Romanian) |
+| Provisional text refreshed every | 0.39 s | 1.0–1.3 s |
+| Final request, median | 54–59 ms | 0.9–1.3 s |
+| Final text after the speaker stops, median | 0.66 s (0.6 s of it is pause detection) | 2.3–2.5 s |
+| English error rate, live / whole file at once | 1.6% / 2.4% | 0.8% / 1.6% |
+| Romanian error rate, live / whole file at once | 9.1% / 6.7% | 2.4% / 4.2% |
+| 51 s of English without pauses, live error rate | 0.0%, final text every 20 s | 0.0%, final text every 20 s |
+
+- Parakeet is fast enough that the provisional text keeps up with speech; Whisper is more accurate, especially in Romanian, but its provisional text lags by a second or two. Whisper detected Romanian by itself for every utterance; several English utterances came back lowercase without punctuation.
+- Parakeet's live Romanian errors are mostly a dropped `ș` (`și` heard as `i`, `niște` as `nite`) in short utterances, which it got right with the whole recording as context. It is very sensitive to exact digital silence: with the same clips padded by zero samples instead of noise, the live Romanian error rate rose to 12.1%, and even 10 ms of zero padding changed `înmulțiți-vă și umpleți` into `înmulții-vă i umplei`. Real microphones have a noise floor, but a noise gate or noise suppression that outputs exact silence may cause it.
+- One Parakeet provisional result during the English run was a runaway repetition (`a little bit of a little bit of …`); the final text for that utterance was correct.
+- Long speech without pauses is cut into 20-second utterances. Each provisional request then sends up to 20 seconds of audio: up to 110 ms with Parakeet and 2.2 s with Whisper. A cut can fall inside a word when no quieter moment exists.
+
+The user tried the page with their own microphone on 2026-12-22 and it worked; the figures above come only from the test recordings. The page in the native desktop window was not checked separately. The page was checked in headless Chromium at 1280 and 390 pixels wide, started with the keyboard.
+
+### Other speech models
+
+FLM 1.0.17 serves every standalone speech model the same way (`flm serve -a <model>` and `POST /v1/audio/transcriptions`), so each one appears on the page once downloaded from **Models**. Sizes are packaged download totals.
+
+| Model | Languages | Download | For live dictation |
+|---|---|---|---|
+| `parakeet-tdt-v3:0.6b` | 25 European languages, including English and Romanian | 1.26 GB | Downloaded. Fastest measured; weaker than Whisper on Romanian. |
+| `parakeet-tdt-v2:0.6b` | English only | 1.24 GB | Same architecture as v3, so presumably as fast; worth trying for English only. |
+| `whisper-v3:turbo` | Whisper's 99 languages | 0.65 GB | Downloaded. Most accurate measured, about 1 s per request. |
+| `whisper:medium` | Whisper's 99 languages | 0.59 GB | FLM reports a decoder 3 times slower per token than turbo and a higher error rate; not suited to live use. |
+| `cohere-transcribe2:nano` | 14 languages, including English but not Romanian | 0.92 GB | FastConformer encoder like Parakeet, all on the NPU on Linux; likely fast, untested. |
+| `r2t2:1.7b` | 30 languages, best at Chinese and English | 3.92 GB | Built for streaming, but FLM streams only files; 1.7B decoder and 3.2–4.5 GB of memory make repeated re-transcription costly. Untested. |
+
 ## Pi follows the running server
 
 Starting the server from the dashboard registers in Pi only what that server answers, so Pi's model list holds no FLM entries while FLM is off. With a preload, Pi gets just that model as `flm/<tag>` and it becomes the default for new sessions. Without a preload, FLM loads whatever model a request names, so every downloaded conversational model is registered and Pi's default is left alone. Standalone speech, decision, embedding, reranking, and next-edit models are never registered.
@@ -160,7 +211,7 @@ Pi's `/thinking` levels map to Qwen4's reasoning efforts `off`, `low`, `high` (F
 src/
   index.ts           # Entry point and shutdown handling
   desktop.ts         # Native window, dashboard service and launcher install
-  server/            # HTTP routes, FLM lifecycle, catalog, and downloads
+  server/            # HTTP routes, FLM lifecycle, catalog, downloads, and dictation
   client/            # React pages, HTML entry points, and Tailwind styles
     components/      # Shared navigation, logs, and model details
 tests/
@@ -187,7 +238,7 @@ To run:
 bun run start
 ```
 
-To test lifecycle ownership, stop escalation, input validation, and browser-origin protections:
+To test lifecycle ownership, stop escalation, input validation, browser-origin protections, utterance segmentation, and microphone cleanup:
 
 ```bash
 bun test

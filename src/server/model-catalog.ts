@@ -1,4 +1,7 @@
-export type CliOptions = { executable: string[]; env: NodeJS.ProcessEnv; stopTimeout?: number };
+import { statSync } from "node:fs";
+import { join } from "node:path";
+
+export type CliOptions = { executable: string[]; env: NodeJS.ProcessEnv; stopTimeout: number };
 export type CatalogModel = {
   tag: string;
   installed: boolean;
@@ -37,9 +40,19 @@ function huggingFaceUrl(value: unknown): URL | null {
   } catch { return null; }
 }
 
+// Whether a model folder holds every packaged file at its packaged size. Partial downloads keep a .part suffix until verified.
+export function packagePresent(modelPath: string, folder: string, files: [path: string, size: number][]): boolean {
+  return files.every(([path, size]) => {
+    try { return statSync(join(modelPath, "models", folder, path)).size === size; } catch { return false; }
+  });
+}
+
 // File totals describe the packaged FLM metadata, not peak RAM or a live upstream quote.
 // Two-package tags (FLM 1.0.12 DFlash) reuse a base model's package, so a missing base counts toward the download.
-export function parseCatalog(value: unknown, fileInfo: unknown): CatalogModel[] {
+// FLM 1.0.17 also reports a model missing when its config.json has no flm_version, although it loads it: Parakeet v3's published
+// config has none. `present` checks the packaged files of speech models instead, so such a model still counts as installed.
+// Other kinds keep FLM's verdict: a draft package can be complete while its base model is missing.
+export function parseCatalog(value: unknown, fileInfo: unknown, present: (folder: string, files: [path: string, size: number][]) => boolean = () => false): CatalogModel[] {
   if (!record(value) || !Array.isArray(value.models)) throw new Error("Unexpected output from flm list --json.");
   const baseTags = new Map<string, string>();
   const models: CatalogModel[] = value.models.map((item: unknown) => {
@@ -66,12 +79,17 @@ export function parseCatalog(value: unknown, fileInfo: unknown): CatalogModel[] 
     const configUrl = match ? `https://huggingface.co/${match[1]}/resolve/${match[2]}/config.json` : null;
     if (typeof item.base_model === "string") baseTags.set(item.model, item.base_model);
     const sourceRepo = huggingFaceUrl(item.url)?.pathname.match(/^\/([^/]+\/[^/]+)(?:\/|$)/)?.[1] ?? match?.[1];
+    // FLM stores each package in a folder named after its Hugging Face repository.
+    const folder = match?.[1]?.split("/")[1];
+    const packaged = files.flatMap(file => { const size = sizes.get(file); return size === undefined ? [] : [[file, size] as [string, number]]; });
+    const complete = files.length > 0 && packaged.length === files.length;
+    const installed = item.installed || (kind === "speech" && complete && !!folder && present(folder, packaged));
     return {
-      tag: item.model, installed: item.installed, kind, defaultContext: item.default_context_length,
+      tag: item.model, installed, kind, defaultContext: item.default_context_length,
       parameters: text(details.parameter_size), family: text(details.family), quantization: text(details.quantization_level), backend: text(item.backend),
       minimumVersion: text(item.flm_min_version), capabilities: [...capabilities],
       thinkingToggleable: typeof details.think_toggleable === "boolean" ? details.think_toggleable : null,
-      downloadBytes: files.length && files.every(file => sizes.has(file)) ? files.reduce((total, file) => total + (sizes.get(file) ?? 0), 0) : null,
+      downloadBytes: complete ? packaged.reduce((total, [, size]) => total + size, 0) : null,
       fileCount: files.length, baseModel: null, sourceUrl: sourceRepo ? `https://huggingface.co/${sourceRepo}` : null, configUrl,
     };
   });
@@ -111,7 +129,8 @@ export class ModelCatalog {
     if (code !== 0) throw new Error(`Cannot list FLM models: ${error.trim() || output.trim() || `exit ${code}`}`);
     const file = Bun.file(this.cli.env.FLM_MODELINFO_PATH ?? "/usr/share/flm/model_info.json");
     const info: unknown = await file.exists() ? await file.json() : null;
-    const result = parseCatalog(JSON.parse(output), info);
+    const modelPath = this.cli.env.FLM_MODEL_PATH;
+    const result = parseCatalog(JSON.parse(output), info, modelPath ? (folder, files) => packagePresent(modelPath, folder, files) : undefined);
     this.entries = new Map(result.map(model => [model.tag, model]));
     return result;
   }

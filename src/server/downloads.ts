@@ -63,7 +63,7 @@ export class Downloads {
     const child = this.child;
     if (!child) return;
     this.state.phase = "stopping";
-    const force = setTimeout(() => { if (child.exitCode === null) child.kill("SIGKILL"); }, this.cli.stopTimeout ?? 10_000);
+    const force = setTimeout(() => { if (child.exitCode === null) child.kill("SIGKILL"); }, this.cli.stopTimeout);
     try { child.kill("SIGTERM"); await this.finished; }
     finally { clearTimeout(force); }
   }
