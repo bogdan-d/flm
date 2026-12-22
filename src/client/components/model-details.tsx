@@ -1,8 +1,8 @@
 import { useEffect, useRef } from "react";
 import type { CatalogModel, ContextDetails } from "../../server/model-catalog.ts";
 
-export const capabilityNames: Record<string, string> = { "tool-calling": "Tools", "chat-transcription": "Chat transcription", "single-turn": "Single turn", "realtime-transcription": "Realtime transcription", embeddings: "Embeddings", reasoning: "Reasoning", vision: "Vision", audio: "Audio input", translation: "Translation", transcription: "Transcription", decision: "Decision", speculative: "Speculative decoding" };
-const kindNames: Record<CatalogModel["kind"], string> = { chat: "Conversational model", speech: "Auxiliary transcription model", decision: "Decision model (served with --decision)", embedding: "Embedding model" };
+export const capabilityNames: Record<string, string> = { "tool-calling": "Tools", "chat-transcription": "Chat transcription", "single-turn": "Single turn", "realtime-transcription": "Realtime transcription", embeddings: "Embeddings", reranking: "Reranking", reasoning: "Reasoning", vision: "Vision", audio: "Audio input", translation: "Translation", transcription: "Transcription", decision: "Decision", speculative: "Speculative decoding" };
+const kindNames: Record<CatalogModel["kind"], string> = { chat: "Conversational model", speech: "Auxiliary transcription model", decision: "Decision model (served with --decision)", reranking: "Reranking model", embedding: "Embedding model" };
 export function tokens(value: number | null) { return value === null ? "Unknown" : value.toLocaleString(); }
 export function bytes(value: number | null) { return value === null ? "Unknown" : `${(value / 1e9).toFixed(2)} GB`; }
 export type Inspection = { phase: "pending" } | { phase: "ready"; details: ContextDetails } | { phase: "failed"; error: string };

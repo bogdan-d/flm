@@ -43,15 +43,16 @@ test("a two-package tag counts its base model only while the base is missing", (
 });
 
 test("native audio does not exclude Gemma from chat preload while auxiliary models stay separate", () => {
-  // Labels as reported by FLM 1.0.16.
+  // Labels as reported by FLM 1.0.17.
   const models = parseCatalog({ models: [
     { ...qwen, model: "gemma4-it:e2b", asr: true, details: { family: "gemma4e" }, label: ["audio", "vision", "reasoning", "tool-calling", "chat-transcription"] },
     { ...qwen, model: "whisper-v3:turbo", asr: true, details: { family: "whisper-v3" }, label: ["audio", "realtime-transcription", "transcription"] },
     { ...qwen, model: "r2t2:1.7b", asr: true, details: { family: "r2t2" }, label: ["audio", "transcription"] },
     { ...qwen, model: "d1-omni:2b", details: { family: "d1" }, label: ["decision"] },
     { ...qwen, model: "embed-gemma:300m", details: { family: "embed-gemma" }, label: ["embeddings"] },
+    { ...qwen, model: "qwen3-reranker:8b", details: { family: "qwen3-reranker" }, label: ["reranking"] },
   ] }, null);
-  expect(models.map(model => model.kind)).toEqual(["chat", "speech", "speech", "decision", "embedding"]);
+  expect(models.map(model => model.kind)).toEqual(["chat", "speech", "speech", "decision", "embedding", "reranking"]);
   expect(models[0]?.capabilities).toContain("audio");
 });
 
