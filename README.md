@@ -128,7 +128,7 @@ Verified on 2026-10-17: the native catalog exposed 44 models with complete packa
 
 ## Pi follows the running server
 
-Starting the server from the dashboard registers in Pi only what that server answers, so Pi's model list holds no FLM entries while FLM is off. With a preload, Pi gets just that model as `flm/<tag>` and it becomes the default for new sessions. Without a preload, FLM loads whatever model a request names, so every downloaded conversational model is registered and Pi's default is left alone. Standalone speech, decision, embedding, and reranking models are never registered.
+Starting the server from the dashboard registers in Pi only what that server answers, so Pi's model list holds no FLM entries while FLM is off. With a preload, Pi gets just that model as `flm/<tag>` and it becomes the default for new sessions. Without a preload, FLM loads whatever model a request names, so every downloaded conversational model is registered and Pi's default is left alone. Standalone speech, decision, embedding, reranking, and next-edit models are never registered.
 
 The dashboard updates `models.json` and `settings.json` in `~/.pi/agent` and `~/.pi-bolt-trial/agent`, the same directories the sibling `strix-halo-inference` launcher manages. Set `PI_AGENT_DIRS` to a colon-separated list for other directories; missing ones are skipped. Pi reads `defaultProvider` and `defaultModel` from `settings.json`, but the pi-stuff accounts extension restores its last-used model from `pi-accounts-selection.json` when the TUI starts, so that file is switched too where it exists, under the extension's lock. Before changing anything, the dashboard saves each directory's previous default in `~/.cache/flm-dashboard/pi-profile.json`.
 

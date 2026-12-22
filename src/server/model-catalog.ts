@@ -2,7 +2,7 @@ export type CliOptions = { executable: string[]; env: NodeJS.ProcessEnv; stopTim
 export type CatalogModel = {
   tag: string;
   installed: boolean;
-  kind: "chat" | "embedding" | "speech" | "decision" | "reranking";
+  kind: "chat" | "embedding" | "speech" | "decision" | "reranking" | "next-edit";
   defaultContext: number;
   parameters: string | null;
   family: string | null;
@@ -51,8 +51,10 @@ export function parseCatalog(value: unknown, fileInfo: unknown): CatalogModel[] 
     if (item.asr === true) capabilities.add("audio");
     if (details.think === true) capabilities.add("reasoning");
     // FLM labels standalone transcription, decision, embedding, and reranking models; native-audio chat models use "chat-transcription".
+    // Next-edit models carry no label of their own, so only the family tells them apart from chat models.
     const kind = capabilities.has("transcription") ? "speech" : capabilities.has("decision") ? "decision" :
-      capabilities.has("embeddings") ? "embedding" : capabilities.has("reranking") ? "reranking" : "chat";
+      capabilities.has("embeddings") ? "embedding" : capabilities.has("reranking") ? "reranking" :
+      text(details.family) === "sweep-next-edit" ? "next-edit" : "chat";
     const files = strings(item.files);
     const info: unknown = record(fileInfo) ? fileInfo[item.model] : undefined;
     const sizes = new Map<string, number>();

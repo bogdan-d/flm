@@ -20,6 +20,7 @@ const catalog = parseCatalog({ models: [
   { ...entry, model: "d3:mini", label: ["decision"] },
   { ...entry, model: "embed-gemma:300m", label: ["embeddings"] },
   { ...entry, model: "qwen3-reranker:8b", label: ["reranking"] },
+  { ...entry, model: "sweep-next-edit:1.5b", details: { family: "sweep-next-edit" }, label: ["single-turn"] },
 ] }, null);
 const api = "http://127.0.0.1:12345/v1";
 

@@ -51,8 +51,9 @@ test("native audio does not exclude Gemma from chat preload while auxiliary mode
     { ...qwen, model: "d1-omni:2b", details: { family: "d1" }, label: ["decision"] },
     { ...qwen, model: "embed-gemma:300m", details: { family: "embed-gemma" }, label: ["embeddings"] },
     { ...qwen, model: "qwen3-reranker:8b", details: { family: "qwen3-reranker" }, label: ["reranking"] },
+    { ...qwen, model: "sweep-next-edit:1.5b", details: { family: "sweep-next-edit" }, label: ["single-turn"] },
   ] }, null);
-  expect(models.map(model => model.kind)).toEqual(["chat", "speech", "speech", "decision", "embedding", "reranking"]);
+  expect(models.map(model => model.kind)).toEqual(["chat", "speech", "speech", "decision", "embedding", "reranking", "next-edit"]);
   expect(models[0]?.capabilities).toContain("audio");
 });
 
