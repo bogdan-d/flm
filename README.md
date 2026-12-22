@@ -16,7 +16,7 @@ The default settings match the Pi example: each model's default context (128K fo
 
 The preload selector shows installed conversational models. Use **Refresh models** after a download. The model storage root is inherited from `FLM_MODEL_PATH`, falling back to `~/models/flm`. FLM stores weights under its `models/` subdirectory. Native-audio conversational models remain eligible for preload. Standalone speech-to-text models (Whisper, R2T2, Cohere Transcribe), decision models (`d3`, `d1-omni`, which FLM serves with `--decision`), and embedding models are separate types, classified by the labels in `flm list --json`.
 
-**FLM 1.0.9–1.0.16 startup caveat:** FLM opens the API port before a preload finishes loading. If a client gives up on a connection during that time, the server stops accepting connections after the load ([ROCm/FastFlowLM#762](https://github.com/ROCm/FastFlowLM/issues/762)). The dashboard's readiness check never gives up on a connection, so preloading works. Avoid time-limited health checks from other tools while a model loads. On 1.0.12, the issue's SIGSTOP/reset/SIGCONT repro still hangs the server on the first cycle (checked 2026-11-08); 1.0.12's fix for leaked connection slots does not cover it. As of 2026-12-14 the issue is still open and its fix ([#1120](https://github.com/ROCm/FastFlowLM/pull/1120)) is unmerged; the 1.0.13–1.0.16 release notes do not mention it. The repro was not re-run on 1.0.16, but on 2026-12-14 a 1.0.16 `qwen3.6-moe:35b-a3b` preload still opened the port about 6–8 seconds before the model finished loading; `/health` and `/v1/models` requests sent in that window both waited and answered once it loaded.
+**Startup hang on older FLM:** FLM opens the API port before a preload finishes loading; requests sent in that window wait and are answered once the model is loaded. Up to at least 1.0.14, a client that gave up on a connection during that time left the server unable to accept any more ([ROCm/FastFlowLM#762](https://github.com/ROCm/FastFlowLM/issues/762)). The issue's SIGSTOP/reset/SIGCONT repro, run on 2026-12-22, hangs 1.0.9 and 1.0.14 on the first cycle but passes three cycles on both 1.0.16 and 1.0.17; 1.0.15 was not tested. The issue is still open and its proposed fix ([#1120](https://github.com/ROCm/FastFlowLM/pull/1120)) was closed unmerged, so the release notes do not confirm the fix. The dashboard's readiness check never gives up on a connection, so it works on the affected versions too.
 
 Closing the browser tab leaves the managed server running. **Ctrl+C in the Bun terminal stops both the dashboard and its managed FLM process**, escalating to SIGKILL after 10 seconds if necessary. An API port already used by another process is shown as external; the dashboard refuses to start another server and never stops that process. Logs are volatile, capped at 131,072 characters, and reset on each start. Since FLM 1.0.14 the server logs one summary line per request instead of request and reply text, unless `FLM_LOG_CONTENT=1` or `FLM_LOG_RAW_OUTPUT=1` is set in the dashboard's environment; with those set, logs include prompts, so do not publish them unredacted. Ready means FLM's `/health` endpoint answered after startup, not continuous health monitoring or validated inference. Once ready, the dashboard watches process exit rather than filling FLM's logs with health requests.
 
@@ -61,9 +61,41 @@ Sampling keeps the model card defaults (temperature 1.0, top-p 0.95, top-k 20). 
 
 The package's 21.8 GB n-gram table, `Qwen4-35B-A3B-engram-Q8_0.gguf_file`, is unsloth's `Qwen4-35B-A3B-UD-Q8_K_XL-00002-of-00002.gguf` with three header bytes changed (`split.no`, `split.count`, `split.tensors.count`). On 2026-12-14 it was built from that local file with a btrfs reflink copy and a 4 MiB header patch from FLM's Hugging Face copy, then checked against FLM's SHA-256 (`0d6fdae2…`); `flm pull` reused it.
 
+## Benchmarks across FLM versions
+
+`bench/bench.ts` measures the installed FLM with fixed prompts, images and seeds, so two versions compare like for like. Stop FLM first; a full run takes about 10 minutes, one configuration at a time because they share the NPU.
+
+```bash
+bun bench/bench.ts run      # writes bench/results/<version>.jsonl
+bun bench/bench.ts report   # medians of every saved version side by side
+```
+
+`BENCH_ONLY=<text>` runs only the configurations whose name contains the text and updates only their rows. Models that are not installed are skipped.
+
+Measured on 2026-12-22 on Strix Halo (NPU power mode Default, system profile balanced, kernel 7.4.0-1, XRT 2.21.75):
+
+| Test | 1.0.16 | 1.0.17 |
+|---|---|---|
+| Qwen4 prompt processing, 2k / 32k tokens | 909 / 829 tok/s | 1,212 / 1,014 tok/s |
+| Qwen4 first token with an image: 720p / 1080p / 4K | 2.8 / 6.0 / 40 s | 1.5–2.0 / 3.2 / 17 s |
+| Qwen4 decode, plain | 14.8 tok/s | 15.0 tok/s |
+| Qwen4 decode, DFlash 2 drafter: math / code / JSON / prose | 47 / 40 / 34 / 17 tok/s | 45 / 37 / 34 / 18 tok/s |
+| Qwen3.5 9B prompt processing, 2k / 32k tokens | 457 / 412 tok/s | 1,859 / 1,599 tok/s |
+| Qwen3.5 9B first token with a 720p image | 3.9 s | 2.2 s |
+| Qwen3.5 9B decode, plain | 9.8 tok/s | 10.7 tok/s |
+| Qwen3.5 9B decode, DFlash 2 drafter: math / code / JSON / prose | | 38 / 34 / 36 / 15 tok/s |
+| First reply after switching back to Qwen4, 9k-token system prompt | 16.8 s | 15.4 s, or 7.5 s with `--kv-spill-dir` |
+
+- The dashboard runs FLM with `--img-pre-resize 0`, so images keep their full size, as in the 1080p and 4K figures. FLM's own default shrinks them to 720p.
+- Drafter speed depends on the text, so small differences between versions mean little. The drafter rows use each model's default settings and at most 512 tokens per reply.
+- `qwen3.5-dflash2:9b` is new in 1.0.17 and needs a 1.03 GiB draft next to `qwen3.5:9b`. `FLM_DFLASH_GUARD=0` made no difference for it. After a 12,600-token prompt the gain shrank to 10.6 tok/s from 9.2 tok/s.
+- The dashboard does not pass `--kv-spill-dir`. It only helps when one server switches between models, and its files hold recoverable prompt text until the server stops.
+
+1.0.17 also changes `POST /v1/completions`, which now sends the prompt to the model as is; use `/v1/chat/completions` for chat formatting. Pi and the dashboard do not use the old endpoint. See the [1.0.17 release notes](https://github.com/ROCm/FastFlowLM/releases/tag/v1.0.17).
+
 ## NPU power mode
 
-On Linux, FLM's `--pmode` option is validated but ignored: FLM 1.0.12 applies it only on Windows, by running `xrt-smi`. The 1.0.13–1.0.16 release notes mention only a Windows fix for it; Linux behavior was not re-checked on 1.0.16. The dashboard therefore does not pass it. Set the NPU power mode yourself with XRT, which needs root:
+On Linux, FLM's `--pmode` option is validated but ignored: FLM 1.0.12 applies it only on Windows, by running `xrt-smi`. The 1.0.13–1.0.16 release notes mention only a Windows fix for it and the 1.0.17 notes do not mention it; Linux behavior was not re-checked on either. The dashboard therefore does not pass it. Set the NPU power mode yourself with XRT, which needs root:
 
 ```bash
 sudo xrt-smi configure --pmode turbo    # default, powersaver, balanced, performance or turbo
@@ -133,6 +165,7 @@ src/
     components/      # Shared navigation, logs, and model details
 tests/
   fixtures/          # Controlled child processes for lifecycle tests
+bench/               # Version-to-version FLM benchmark and its results
 examples/            # Pi provider configuration
 assets/              # Launcher icon
 ```

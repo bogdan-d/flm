@@ -1,0 +1,43 @@
+{"version":"1.0.16","config":"qwen4","test":"prefill-2k","metric":"prefill tok/s","value":850.91,"tokens":1946}
+{"version":"1.0.16","config":"qwen4","test":"prefill-2k","metric":"first token s","value":2.35,"tokens":1946}
+{"version":"1.0.16","config":"qwen4","test":"prefill-2k","metric":"prefill tok/s","value":909.02,"tokens":1946}
+{"version":"1.0.16","config":"qwen4","test":"prefill-2k","metric":"first token s","value":2.2,"tokens":1946}
+{"version":"1.0.16","config":"qwen4","test":"prefill-2k","metric":"prefill tok/s","value":921.98,"tokens":1946}
+{"version":"1.0.16","config":"qwen4","test":"prefill-2k","metric":"first token s","value":2.18,"tokens":1946}
+{"version":"1.0.16","config":"qwen4","test":"prefill-32k","metric":"prefill tok/s","value":829.36,"tokens":31111}
+{"version":"1.0.16","config":"qwen4","test":"prefill-32k","metric":"first token s","value":37.64,"tokens":31111}
+{"version":"1.0.16","config":"qwen4","test":"image-1280x720","metric":"first token s","value":2.72,"tokens":953}
+{"version":"1.0.16","config":"qwen4","test":"image-1280x720","metric":"first token s","value":2.77,"tokens":953}
+{"version":"1.0.16","config":"qwen4","test":"decode-plain","metric":"decode tok/s","value":14.78,"tokens":128}
+{"version":"1.0.16","config":"qwen4","test":"decode-plain","metric":"decode tok/s","value":14.81,"tokens":128}
+{"version":"1.0.16","config":"qwen4-dflash2","test":"decode-math","metric":"decode tok/s","value":49.57,"tokens":461}
+{"version":"1.0.16","config":"qwen4-dflash2","test":"decode-math","metric":"decode tok/s","value":46.77,"tokens":512}
+{"version":"1.0.16","config":"qwen4-dflash2","test":"decode-math","metric":"decode tok/s","value":39.93,"tokens":512}
+{"version":"1.0.16","config":"qwen4-dflash2","test":"decode-code","metric":"decode tok/s","value":37.39,"tokens":512}
+{"version":"1.0.16","config":"qwen4-dflash2","test":"decode-code","metric":"decode tok/s","value":40.33,"tokens":512}
+{"version":"1.0.16","config":"qwen4-dflash2","test":"decode-code","metric":"decode tok/s","value":40.59,"tokens":512}
+{"version":"1.0.16","config":"qwen4-dflash2","test":"decode-json","metric":"decode tok/s","value":34.41,"tokens":358}
+{"version":"1.0.16","config":"qwen4-dflash2","test":"decode-json","metric":"decode tok/s","value":35.45,"tokens":342}
+{"version":"1.0.16","config":"qwen4-dflash2","test":"decode-json","metric":"decode tok/s","value":34.41,"tokens":347}
+{"version":"1.0.16","config":"qwen4-dflash2","test":"decode-chat","metric":"decode tok/s","value":16.19,"tokens":380}
+{"version":"1.0.16","config":"qwen4-dflash2","test":"decode-chat","metric":"decode tok/s","value":16.72,"tokens":342}
+{"version":"1.0.16","config":"qwen4-dflash2","test":"decode-chat","metric":"decode tok/s","value":16.89,"tokens":351}
+{"version":"1.0.16","config":"qwen3.5-9b","test":"prefill-2k","metric":"prefill tok/s","value":448.55,"tokens":1932}
+{"version":"1.0.16","config":"qwen3.5-9b","test":"prefill-2k","metric":"first token s","value":4.88,"tokens":1932}
+{"version":"1.0.16","config":"qwen3.5-9b","test":"prefill-2k","metric":"prefill tok/s","value":457.57,"tokens":1932}
+{"version":"1.0.16","config":"qwen3.5-9b","test":"prefill-2k","metric":"first token s","value":4.79,"tokens":1932}
+{"version":"1.0.16","config":"qwen3.5-9b","test":"prefill-2k","metric":"prefill tok/s","value":456.62,"tokens":1932}
+{"version":"1.0.16","config":"qwen3.5-9b","test":"prefill-2k","metric":"first token s","value":4.8,"tokens":1932}
+{"version":"1.0.16","config":"qwen3.5-9b","test":"prefill-32k","metric":"prefill tok/s","value":412.02,"tokens":31097}
+{"version":"1.0.16","config":"qwen3.5-9b","test":"prefill-32k","metric":"first token s","value":76.29,"tokens":31097}
+{"version":"1.0.16","config":"qwen3.5-9b","test":"image-1280x720","metric":"first token s","value":3.92,"tokens":899}
+{"version":"1.0.16","config":"qwen3.5-9b","test":"image-1280x720","metric":"first token s","value":3.92,"tokens":899}
+{"version":"1.0.16","config":"qwen3.5-9b","test":"decode-plain","metric":"decode tok/s","value":9.81,"tokens":128}
+{"version":"1.0.16","config":"qwen3.5-9b","test":"decode-plain","metric":"decode tok/s","value":9.79,"tokens":128}
+{"version":"1.0.16","config":"switch","test":"switch-back","metric":"first token s","value":16.71,"tokens":9037}
+{"version":"1.0.16","config":"switch","test":"same-model-cached","metric":"first token s","value":0.4,"tokens":9037}
+{"version":"1.0.16","config":"switch","test":"switch-back","metric":"first token s","value":16.85,"tokens":9037}
+{"version":"1.0.16","config":"qwen4-full-size-images","test":"image-1920x1080","metric":"first token s","value":5.95,"tokens":2073}
+{"version":"1.0.16","config":"qwen4-full-size-images","test":"image-1920x1080","metric":"first token s","value":5.97,"tokens":2073}
+{"version":"1.0.16","config":"qwen4-full-size-images","test":"image-3840x2160","metric":"first token s","value":40.48,"tokens":8193}
+{"version":"1.0.16","config":"qwen4-full-size-images","test":"image-3840x2160","metric":"first token s","value":40.38,"tokens":8193}
