@@ -167,6 +167,7 @@ tests/
   fixtures/          # Controlled child processes for lifecycle tests
 bench/               # Version-to-version FLM benchmark and its results
 examples/            # Pi provider configuration
+research/            # Notes on setups tested but not in use (Sweep Next-Edit in VS Code)
 assets/              # Launcher icon
 ```
 
