@@ -1,7 +1,8 @@
-import { statSync } from "node:fs";
-import { join } from "node:path";
+import { existsSync, realpathSync, statSync } from "node:fs";
+import { dirname, join } from "node:path";
+import type { FabricClock } from "./fabric-clock.ts";
 
-export type CliOptions = { executable: string[]; env: NodeJS.ProcessEnv; stopTimeout: number };
+export type CliOptions = { executable: string[]; env: NodeJS.ProcessEnv; stopTimeout: number; clock?: FabricClock };
 export type CatalogModel = {
   tag: string;
   installed: boolean;
@@ -45,6 +46,15 @@ export function packagePresent(modelPath: string, folder: string, files: [path: 
   return files.every(([path, size]) => {
     try { return statSync(join(modelPath, "models", folder, path)).size === size; } catch { return false; }
   });
+}
+
+// FLM's portable build keeps model_info.json beside the program, which is usually reached through a link on PATH. A distribution package
+// installs it in /usr/share/flm.
+export function modelInfoPath(cli: CliOptions): string {
+  if (cli.env.FLM_MODELINFO_PATH) return cli.env.FLM_MODELINFO_PATH;
+  const program = Bun.which(cli.executable.at(-1) ?? "", { PATH: cli.env.PATH });
+  const beside = program && join(dirname(realpathSync(program)), "model_info.json");
+  return beside && existsSync(beside) ? beside : "/usr/share/flm/model_info.json";
 }
 
 // File totals describe the packaged FLM metadata, not peak RAM or a live upstream quote.
@@ -127,7 +137,7 @@ export class ModelCatalog {
     });
     const [output, error, code] = await Promise.all([new Response(child.stdout).text(), new Response(child.stderr).text(), child.exited]);
     if (code !== 0) throw new Error(`Cannot list FLM models: ${error.trim() || output.trim() || `exit ${code}`}`);
-    const file = Bun.file(this.cli.env.FLM_MODELINFO_PATH ?? "/usr/share/flm/model_info.json");
+    const file = Bun.file(modelInfoPath(this.cli));
     const info: unknown = await file.exists() ? await file.json() : null;
     const modelPath = this.cli.env.FLM_MODEL_PATH;
     const result = parseCatalog(JSON.parse(output), info, modelPath ? (folder, files) => packagePresent(modelPath, folder, files) : undefined);

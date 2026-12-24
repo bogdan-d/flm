@@ -1,4 +1,5 @@
 import { join } from "node:path";
+import type { FabricClock } from "./fabric-clock.ts";
 import { FlmProcess, type ProcessPhase } from "./flm-process.ts";
 import { ModelCatalog, type CliOptions } from "./model-catalog.ts";
 import { Downloads } from "./downloads.ts";
@@ -62,14 +63,15 @@ export class FlmServer {
   private preload: string | null = null;
   private contextLength: number | null = null;
 
-  constructor(options: { port?: number; modelPath?: string; executable?: string[]; stopTimeout?: number; pi?: PiProfile } = {}) {
+  constructor(options: { port?: number; modelPath?: string; executable?: string[]; stopTimeout?: number; pi?: PiProfile; clock?: FabricClock } = {}) {
     this.port = options.port ?? 52625;
     this.modelPath = options.modelPath ?? process.env.FLM_MODEL_PATH ?? join(process.env.HOME ?? ".", "models/flm");
     this.pi = options.pi ?? null;
     // The DFlash guard's fixed cost model undervalues drafting here: with it off, qwen4-dflash2 decoded as fast or faster on
     // every prompt type measured on Strix Halo (2026-12-14), including images and thinking-off chat.
     const env = { FLM_DFLASH_GUARD: "0", ...process.env, FLM_MODEL_PATH: this.modelPath, FLM_DISABLE_UPDATE_CHECK: "1" };
-    this.cli = { executable: options.executable ?? ["stdbuf", "-o0", "flm"], env, stopTimeout: options.stopTimeout ?? 10_000 };
+    this.cli = { executable: options.executable ?? ["stdbuf", "-o0", "flm"], env, stopTimeout: options.stopTimeout ?? 10_000,
+      clock: options.clock };
     this.process = new FlmProcess(this.port, this.cli);
     this.catalog = new ModelCatalog(this.cli);
     this.downloads = new Downloads(this.catalog, this.cli);
@@ -99,12 +101,13 @@ export class FlmServer {
       if (options.model && !catalog.some(model => model.installed && model.kind === "chat" && model.tag === options.model)) {
         throw new ControlError("Preload must be a downloaded FLM language model. Refresh the model list.", 400);
       }
+      const releaseClock = await this.cli.clock?.hold();
       this.preload = options.model || null;
       this.contextLength = options.contextLength;
       this.finished = this.process.spawn([...this.cli.executable, "serve", ...(options.model ? [options.model] : []),
         "--host", "127.0.0.1", "--port", String(this.port),
         "--img-pre-resize", "0", "--cors", "0",
-        ...(options.contextLength === null ? [] : ["--ctx-len", String(options.contextLength)])])
+        ...(options.contextLength === null ? [] : ["--ctx-len", String(options.contextLength)])], releaseClock)
         .then(() => this.updatePi(pi => pi.restore().then(() => "Pi: FLM model removed.")));
       void this.updatePi(pi => pi.activate(catalog, this.preload, `http://127.0.0.1:${this.port}/v1`, this.contextLength));
     } catch (error) {

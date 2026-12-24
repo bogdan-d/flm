@@ -1,8 +1,8 @@
 import { expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { contextDetails, packagePresent, parseCatalog } from "../src/server/model-catalog.ts";
+import { contextDetails, modelInfoPath, packagePresent, parseCatalog } from "../src/server/model-catalog.ts";
 
 // Relevant fields captured from FLM 1.0.9 catalogs. Tests exercise our interpretation.
 const qwen = { model: "qwen3.6-moe:35b-a3b", installed: false, default_context_length: 32768,
@@ -88,4 +88,23 @@ test("a model FLM lists as missing counts as installed only when every packaged 
     expect(parseCatalog({ models: [{ ...parakeet, label: ["speculative"] }] }, info, () => true)[0]?.installed).toBe(false);
     expect(parseCatalog({ models: [parakeet] }, null, (name, files) => packagePresent(root, name, files))[0]?.installed).toBe(false);
   } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
+test("finds the packaged file sizes beside a portable FLM reached through a link", () => {
+  const root = mkdtempSync(join(tmpdir(), "flm-portable-"));
+  try {
+    const version = join(root, "versions", "1.0.17");
+    const bin = join(root, "bin");
+    mkdirSync(version, { recursive: true });
+    mkdirSync(bin);
+    writeFileSync(join(version, "flm"), "#!/bin/sh\n");
+    chmodSync(join(version, "flm"), 0o755);
+    symlinkSync("../versions/1.0.17/flm", join(bin, "flm"));
+    const cli = { executable: ["stdbuf", "-o0", "flm"], env: { PATH: bin }, stopTimeout: 0 };
+    // A distribution package has only the program in the bin directory.
+    expect(modelInfoPath(cli)).toBe("/usr/share/flm/model_info.json");
+    writeFileSync(join(version, "model_info.json"), "{}");
+    expect(modelInfoPath(cli)).toBe(join(version, "model_info.json"));
+    expect(modelInfoPath({ ...cli, env: { PATH: bin, FLM_MODELINFO_PATH: "/elsewhere.json" } })).toBe("/elsewhere.json");
+  } finally { rmSync(root, { recursive: true }); }
 });

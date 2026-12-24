@@ -4,7 +4,7 @@ A small Bun dashboard for the native FastFlowLM NPU server, with a React 19 and 
 
 ## Dashboard
 
-Requires Bun and the native `flm` executable (FLM 1.0.15 or later, for `/health`) on `PATH`. Install dependencies once with `bun install`, then run from this repository:
+Requires Bun, the native `flm` executable (FLM 1.0.15 or later, for `/health`) on `PATH` ([Installing FLM](#installing-flm)) and the [fabric clock helper](#gpu-and-npu-together). Install dependencies once with `bun install`, then run from this repository:
 
 ```bash
 bun run start
@@ -27,6 +27,58 @@ The default dashboard port is 9097; the sibling `strix-halo-inference` monitorin
 ```bash
 env DASHBOARD_PORT=9096 bun run start
 ```
+
+## Installing FLM
+
+FLM is upstream's portable build, not a distribution package. Repository updates kept breaking the package: Boost 1.93 removed the library version `flm` was built against, and the repositories' XRT 2.25 does not fit their own NPU driver plugin. The portable build brings its own XRT, plugin and Boost, and otherwise needs only common system libraries. On 2026-12-24 version 1.0.17 matched the package in speed and gave identical replies.
+
+Each version has its own directory, and a link on `PATH` selects one:
+
+```text
+~/.local/share/flm/versions/1.0.17/      # the unpacked release
+~/.local/bin/flm -> ../share/flm/versions/1.0.17/flm
+```
+
+To install or update, take the version and the SHA-256 of `fastflowlm_<version>_linux.tar.gz` from the [release page](https://github.com/ROCm/FastFlowLM/releases). The archive has no top-level directory.
+
+```bash
+env version=1.0.17 sha256=476fb9b4c6ad3c24f318424fb8769ba1fac0da155e4239d31928c1c013b27045 bash -euc '
+  mkdir -p ~/.local/share/flm/versions ~/.local/bin
+  cd ~/.local/share/flm/versions
+  curl -fLO "https://github.com/ROCm/FastFlowLM/releases/download/v$version/fastflowlm_${version}_linux.tar.gz"
+  echo "$sha256  fastflowlm_${version}_linux.tar.gz" | sha256sum -c
+  mkdir "$version"
+  tar -xzf "fastflowlm_${version}_linux.tar.gz" -C "$version"
+  ln -sfn "../share/flm/versions/$version/flm" ~/.local/bin/flm
+  rm "fastflowlm_${version}_linux.tar.gz"'
+```
+
+A running server keeps its version until it is restarted. To go back, point the link at the older directory. Do not use the `HRX_` archives: they have no speculative decoding, which the default model relies on. The `system-dashboard` repository's machine setup installs FLM the same way on a new machine, and its `.scratch/update-tracker/issues/01-flm-releases.md` plans the update check.
+
+### System XRT
+
+FLM does not use the system's XRT. It stays installed for `xrt-smi` ([NPU power mode](#npu-power-mode)), as Halogen's fallback, and for other programs that link to it. The repositories' `xrt-plugin-amdxdna` 1:2.21.75 cannot load with their `xrt` 2.25 (undefined symbol `xrt_core::elf_int::get_partition_size`, [amd/xdna-driver#1806](https://github.com/amd/xdna-driver/issues/1806)), so the plugin is built from [`packaging/xrt-plugin-amdxdna`](packaging/xrt-plugin-amdxdna/PKGBUILD), a copy of the recipe in [Arch merge request 5](https://gitlab.archlinux.org/archlinux/packaging/packages/xrt-plugin-amdxdna/-/merge_requests/5). It builds in a container in about two minutes, because it needs ROCm packages that do not belong on the host:
+
+```bash
+mkdir -p out && podman run --rm -v "$PWD/packaging/xrt-plugin-amdxdna:/recipe:ro" -v "$PWD/out:/out" docker.io/library/archlinux:base-devel bash -euc '
+  pacman -Syu --noconfirm --needed git cmake ninja rapidjson boost python python-markdown pybind11 linux-headers rocm-opencl-runtime jq xrt
+  useradd -m build && cp /recipe/PKGBUILD /home/build && cd /home/build
+  su build -c "makepkg --nodeps" && cp xrt-plugin-amdxdna-2*.zst /out'
+sudo pacman -U out/xrt-plugin-amdxdna-2:1.8-1-x86_64.pkg.tar.zst
+xrt-smi examine     # must list the NPU
+```
+
+The package accepts only `xrt` 2.25. Once the repositories carry 2.26, `pacman -Syu` stops with a dependency error until the plugin is rebuilt from the matching `xdna-driver` branch or replaced by a repository package that loads.
+
+## GPU and NPU together
+
+Heavy GPU and NPU work at the same time can hang Strix Halo or corrupt NPU results while the GPU fabric clock changes speed ([amd/xdna-driver#1605](https://github.com/amd/xdna-driver/issues/1605)). The dashboard therefore holds that clock at its top speed while one of its FLM servers runs, chat or speech, and releases it after the last one has stopped. Holding it costs about 2.3 W at idle, measured in the sibling `strix-halo-inference` project.
+
+It uses the root-owned script `/usr/local/sbin/halogen-fabric-clock` through one passwordless sudo rule; `strix-halo-inference`'s README (NPU models) has the one-time setup. FLM does not start when the clock cannot be held. If the script stops working, for example after a BIOS update, `FLM_FABRIC_CLOCK=off` in the dashboard's environment starts FLM without it; then do not use the GPU for other work meanwhile.
+
+The other launchers on this machine hold and release the same clock without knowing of each other, so the dashboard checks it every two seconds. If Halogen or a PlasmaTop test releases it while FLM runs, the dashboard holds it again. If another program still uses the NPU when FLM stops, the dashboard waits for it before releasing. That covers programs of the same user, rootless containers included. A dashboard that was killed leaves the clock held until its next server stops, or until `sudo halogen-fabric-clock release`; `halogen-fabric-clock status` shows the state.
+
+Only servers started by the dashboard are covered. For `flm` in a terminal, including the benchmark, hold the clock yourself or keep the GPU idle.
 
 ## Desktop app
 
@@ -72,7 +124,7 @@ bun bench/bench.ts report   # medians of every saved version side by side
 
 `BENCH_ONLY=<text>` runs only the configurations whose name contains the text and updates only their rows. Models that are not installed are skipped.
 
-Measured on 2026-12-22 on Strix Halo (NPU power mode Default, system profile balanced, kernel 7.4.0-1, XRT 2.21.75):
+Measured on 2026-12-22 on Strix Halo (NPU power mode Default, system profile balanced, kernel 7.4.0-1, XRT 2.21.75, fabric clock not held):
 
 | Test | 1.0.16 | 1.0.17 |
 |---|---|---|
@@ -108,7 +160,7 @@ The setting applies to the whole NPU, not to one FLM process. Whether it survive
 
 Open **Models** in the navigation, or visit **http://127.0.0.1:9097/models**. The table includes every model exposed by `flm list --json` for the installed build and hardware, not preview models for other NPU generations. Search by tag, parameter size, quantization, or capability, and filter by installed status or advertised capability. Details show model type, backend, minimum FLM version, thinking-toggle metadata, source links, and the exact `flm pull` command.
 
-Download estimates sum only the required files in FLM's packaged `model_info.json`, read from `FLM_MODELINFO_PATH` or `/usr/share/flm/model_info.json`. Missing file-size entries produce **Unknown**, not a misleading partial total. Two-package tags, such as the DFlash, MTP, and DSpark speculative models (`qwen4-dflash2`, `gemma4-mtp`, `lfm3-dspark`, …), package only a small draft and reuse a base model; their estimate includes the base model while it is not installed, and details name the base. These are full-model estimates from a package snapshot, not current upstream quotes, remaining transfer bytes, parameter counts, or RAM requirements. Capabilities come from catalog flags and labels and are not a promise that every API/client workflow has been tested.
+Download estimates sum only the required files in FLM's packaged `model_info.json`, read from `FLM_MODELINFO_PATH`, the directory of the `flm` program, or `/usr/share/flm`. Missing file-size entries produce **Unknown**, not a misleading partial total. Two-package tags, such as the DFlash, MTP, and DSpark speculative models (`qwen4-dflash2`, `gemma4-mtp`, `lfm3-dspark`, …), package only a small draft and reuse a base model; their estimate includes the base model while it is not installed, and details name the base. These are full-model estimates from a package snapshot, not current upstream quotes, remaining transfer bytes, parameter counts, or RAM requirements. Capabilities come from catalog flags and labels and are not a promise that every API/client workflow has been tested.
 
 ### Context information
 
@@ -265,6 +317,7 @@ tests/
   fixtures/          # Controlled child processes for lifecycle tests, and a sentence of public-domain speech
 bench/               # Version-to-version FLM benchmark and its results
 examples/            # Pi provider configuration
+packaging/           # Recipe for the system's NPU driver plugin
 research/            # Notes on setups tested but not in use (Sweep Next-Edit in VS Code)
 assets/              # Launcher icon and Silero VAD weights
 ```
@@ -285,13 +338,13 @@ To run:
 bun run start
 ```
 
-To test lifecycle ownership, stop escalation, input validation, browser-origin protections, utterance segmentation, and microphone cleanup:
+To test lifecycle ownership, stop escalation, input validation, browser-origin protections, utterance segmentation, microphone cleanup, and the fabric clock's handling:
 
 ```bash
 bun test
 ```
 
-The tests use a controlled child process to verify dashboard behavior, not to claim FLM API compatibility. On 2026-10-17, a separate browser check started native FLM 1.0.9 with a Qwen3.5 9B preload at 4K context, observed logs and Ready status, received `42` from a real completion, and stopped the server through the UI. Starting without a preload and loading the model on the first real completion were also verified, as was Ctrl+C cleanup of a running child. On 2026-10-24, FLM 1.0.10 with a Qwen3.6 35B preload at 256K context reached Ready after about 9 seconds without I/O-thread errors and answered a real completion. This does not validate Pi vision or tool calling, or full-context inference.
+The tests use a controlled child process and a simulated fabric clock to verify dashboard behavior, not to claim FLM API compatibility. On 2026-12-24 a separate run with the portable FLM 1.0.17 covered chat, an image, dictation of a recorded clip, a speech restart and stopping, with the real clock held throughout and taken back within about two seconds after another program released it. On 2026-10-17, a separate browser check started native FLM 1.0.9 with a Qwen3.5 9B preload at 4K context, observed logs and Ready status, received `42` from a real completion, and stopped the server through the UI. Starting without a preload and loading the model on the first real completion were also verified, as was Ctrl+C cleanup of a running child. On 2026-10-24, FLM 1.0.10 with a Qwen3.6 35B preload at 256K context reached Ready after about 9 seconds without I/O-thread errors and answered a real completion. This does not validate Pi vision or tool calling, or full-context inference.
 
 To type check:
 

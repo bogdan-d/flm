@@ -10,7 +10,7 @@ export class FlmProcess {
   logs = "";
   private child: Bun.Subprocess<"ignore", "pipe", "pipe"> | null = null;
   private probing: Bun.Subprocess | null = null;
-  /** Settles when the current process has exited and its output has been read. */
+  /** Settles when the current process has exited, its output has been read and the fabric clock was given back. */
   exited: Promise<void> = Promise.resolve();
 
   constructor(readonly port: number, private readonly cli: CliOptions) {}
@@ -21,12 +21,18 @@ export class FlmProcess {
     this.logs = stripVTControlCharacters(this.logs + text).replaceAll("\r", "\n").slice(-131072);
   }
 
-  // Resolves once the process has exited and its output has been read.
-  spawn(command: string[]): Promise<void> {
+  // Resolves like `exited`. `releaseClock` gives back the fabric clock held for this process.
+  spawn(command: string[], releaseClock?: () => Promise<void>): Promise<void> {
     this.command = command;
     this.logs = "";
     this.log(`$ ${command.join(" ")}\n`);
-    const child = Bun.spawn(command, { env: this.cli.env, stdin: "ignore", stdout: "pipe", stderr: "pipe" });
+    let child: Bun.Subprocess<"ignore", "pipe", "pipe">;
+    try { child = Bun.spawn(command, { env: this.cli.env, stdin: "ignore", stdout: "pipe", stderr: "pipe" }); }
+    catch (error) {
+      void releaseClock?.();
+      throw error;
+    }
+    if (releaseClock) this.log("[dashboard] The GPU fabric clock is held while this server runs.\n");
     this.child = child;
     this.phase = "starting";
     const read = async (stream: ReadableStream<Uint8Array>) => {
@@ -36,10 +42,11 @@ export class FlmProcess {
         this.log(decoder.decode());
       } catch (error) { this.log(`\nLog read failed: ${error}\n`); }
     };
-    this.exited = Promise.all([child.exited, read(child.stdout), read(child.stderr)]).then(([code]) => {
+    this.exited = Promise.all([child.exited, read(child.stdout), read(child.stderr)]).then(async ([code]) => {
       this.phase = this.phase === "stopping" || code === 0 ? "stopped" : "failed";
       this.log(`\n[dashboard] FLM exited (${child.signalCode ?? code}).\n`);
       this.child = null;
+      await releaseClock?.();
     });
     return this.exited;
   }

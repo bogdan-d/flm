@@ -57,10 +57,14 @@ export class SpeechServer {
         await this.process.stop();
         if (!(await this.models()).includes(model)) throw new ControlError("Choose a downloaded speech model. Refresh the list.", 400);
         if (portIsOccupied(this.port)) throw new ControlError(`Port ${this.port} is used by another program. The speech server needs it.`);
+        const releaseClock = await this.cli.clock?.hold();
         // Shutdown may have begun meanwhile; nothing may start after it.
-        if (this.closing) throw new ControlError("Dashboard is shutting down.", 503);
+        if (this.closing) {
+          await releaseClock?.();
+          throw new ControlError("Dashboard is shutting down.", 503);
+        }
         this.model = model;
-        void this.process.spawn([...this.cli.executable, "serve", "-a", model, "--host", "127.0.0.1", "--port", String(this.port), "--cors", "0"]);
+        void this.process.spawn([...this.cli.executable, "serve", "-a", model, "--host", "127.0.0.1", "--port", String(this.port), "--cors", "0"], releaseClock);
       }
       while (!this.process.ready()) {
         if (this.process.pid === null) {
@@ -75,8 +79,12 @@ export class SpeechServer {
   // Reloads the same model in a new process, the only way to end a transcription that is stuck: FLM works on after the client left.
   async restart(): Promise<void> {
     const model = this.model;
-    await this.serialize(() => this.process.stop());
-    if (model) await this.ensure(model);
+    // Held across the restart: raising the clock again can take longer than loading the model.
+    const releaseClock = await this.cli.clock?.hold();
+    try {
+      await this.serialize(() => this.process.stop());
+      if (model) await this.ensure(model);
+    } finally { await releaseClock?.(); }
   }
 
   // Returns the text FLM recognizes in a WAV recording. An empty language leaves detection to the model.

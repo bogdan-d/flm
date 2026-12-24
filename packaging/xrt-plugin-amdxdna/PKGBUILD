@@ -1,0 +1,73 @@
+# Copy of the recipe in Arch merge request 5 (commit 59952d37), until the repositories have a plugin that loads with xrt 2.25:
+# https://gitlab.archlinux.org/archlinux/packaging/packages/xrt-plugin-amdxdna/-/merge_requests/5
+# Maintainer: Torsten Keßler <tpkessler at archlinux dot org>
+# Contributor: Lubosz Sarnecki <lubosz@gmail.com>
+pkgname=xrt-plugin-amdxdna
+pkgver=1.8
+epoch=2
+pkgrel=1
+pkgdesc='Runtime for AIE and FPGA based platforms'
+arch=('x86_64')
+url='https://github.com/amd/xdna-driver'
+license=('LicenseRef-AMD-Proprietary AND Apache-2.0')
+depends=(
+  'glibc'
+  'libgcc'
+  'libstdc++'
+  'libdrm'
+  'jq'
+  'xrt>=1:2.25' 'xrt<1:2.26'
+)
+makedepends=(
+  'git'
+  'awk'
+  'cmake'
+  'ninja'
+  'rapidjson'
+  'boost'
+  'python'
+  'python-markdown'
+  'pybind11'
+  'linux-headers'
+  # CMake needs a full OpenCL package to locate OpenCL headers
+  'rocm-opencl-runtime'
+)
+source=(
+  "${pkgname}::git+$url#commit=31c01f2019e79e13603239478dad8291a27897a5" # tip of branch 1.8
+)
+sha256sums=('b81d14e3e82a0cbd674556ad691643098788174c2965b09c276df3da6816c6c6')
+
+prepare() {
+  cd "${srcdir}/${pkgname}"
+
+  git submodule init
+  git submodule update --init --recursive
+
+  # Remove kernel module
+  sed -i '/driver/d' src/CMakeLists.txt
+
+  # Force kernel header location
+  local kernelvar=$(</usr/src/linux/version)
+  find . -name "*.cpp" -exec sed -i "s@#include <drm/@#include </usr/lib/modules/$kernelvar/build/include/uapi/drm/@" {} \;
+}
+
+build() {
+  local cmake_args=(
+    -Wno-author
+    -G Ninja
+    -S $pkgname
+    -B build
+    -D CMAKE_BUILD_TYPE=None
+    -D CMAKE_INSTALL_PREFIX=/usr
+    -D XRT_ENABLE_WERROR=OFF
+  )
+  cmake "${cmake_args[@]}"
+  cmake --build build
+}
+
+package() {
+  DESTDIR="$pkgdir" cmake --install build
+  rm -r "$pkgdir"/bins
+
+  install -Dm644 "$pkgname/LICENSE.amdnpu" "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+}
