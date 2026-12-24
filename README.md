@@ -55,20 +55,11 @@ env version=1.0.17 sha256=476fb9b4c6ad3c24f318424fb8769ba1fac0da155e4239d31928c1
 
 A running server keeps its version until it is restarted. To go back, point the link at the older directory. Do not use the `HRX_` archives: they have no speculative decoding, which the default model relies on. The `system-dashboard` repository's machine setup installs FLM the same way on a new machine, and its `.scratch/update-tracker/issues/01-flm-releases.md` plans the update check.
 
-### System XRT
+### No system XRT
 
-FLM does not use the system's XRT. It stays installed for `xrt-smi` ([NPU power mode](#npu-power-mode)), as Halogen's fallback, and for other programs that link to it. The repositories' `xrt-plugin-amdxdna` 1:2.21.75 cannot load with their `xrt` 2.25 (undefined symbol `xrt_core::elf_int::get_partition_size`, [amd/xdna-driver#1806](https://github.com/amd/xdna-driver/issues/1806)), so the plugin is built from [`packaging/xrt-plugin-amdxdna`](packaging/xrt-plugin-amdxdna/PKGBUILD), a copy of the recipe in [Arch merge request 5](https://gitlab.archlinux.org/archlinux/packaging/packages/xrt-plugin-amdxdna/-/merge_requests/5). It builds in a container in about two minutes, because it needs ROCm packages that do not belong on the host:
+The `xrt` and `xrt-plugin-amdxdna` packages are not installed: FLM brings its own XRT, so do the Halogen and Gufo containers, and PlasmaTop reads the kernel's sensors. All of them need only the kernel's `amdxdna` driver and the NPU firmware, which come with the kernel and `linux-firmware` packages.
 
-```bash
-mkdir -p out && podman run --rm -v "$PWD/packaging/xrt-plugin-amdxdna:/recipe:ro" -v "$PWD/out:/out" docker.io/library/archlinux:base-devel bash -euc '
-  pacman -Syu --noconfirm --needed git cmake ninja rapidjson boost python python-markdown pybind11 linux-headers rocm-opencl-runtime jq xrt
-  useradd -m build && cp /recipe/PKGBUILD /home/build && cd /home/build
-  su build -c "makepkg --nodeps" && cp xrt-plugin-amdxdna-2*.zst /out'
-sudo pacman -U out/xrt-plugin-amdxdna-2:1.8-1-x86_64.pkg.tar.zst
-xrt-smi examine     # must list the NPU
-```
-
-The package accepts only `xrt` 2.25. Once the repositories carry 2.26, `pacman -Syu` stops with a dependency error until the plugin is rebuilt from the matching `xdna-driver` branch or replaced by a repository package that loads.
+A future program that links to the system's XRT needs both packages, and they must match. On 2026-12-24 the repositories' pair did not: plugin 1:2.21.75 cannot load with `xrt` 2.25 (undefined symbol `xrt_core::elf_int::get_partition_size`, [amd/xdna-driver#1806](https://github.com/amd/xdna-driver/issues/1806)). The recipe in [Arch merge request 5](https://gitlab.archlinux.org/archlinux/packaging/packages/xrt-plugin-amdxdna/-/merge_requests/5) builds one that loads, but it accepts only `xrt` 2.25, so it would stop `pacman -Syu` once 2.26 arrives.
 
 ## GPU and NPU together
 
@@ -147,14 +138,9 @@ Measured on 2026-12-22 on Strix Halo (NPU power mode Default, system profile bal
 
 ## NPU power mode
 
-On Linux, FLM's `--pmode` option is validated but ignored: FLM 1.0.12 applies it only on Windows, by running `xrt-smi`. The 1.0.13–1.0.16 release notes mention only a Windows fix for it and the 1.0.17 notes do not mention it; Linux behavior was not re-checked on either. The dashboard therefore does not pass it. Set the NPU power mode yourself with XRT, which needs root:
+On Linux, FLM's `--pmode` option is validated but ignored: FLM 1.0.12 applies it only on Windows, by running `xrt-smi`. The 1.0.13–1.0.16 release notes mention only a Windows fix for it and the 1.0.17 notes do not mention it; Linux behavior was not re-checked on either. The dashboard therefore does not pass it. The mode is `Default` and can only be changed with `xrt-smi configure --pmode` as root, from the `xrt` package that is [no longer installed](#no-system-xrt). It applies to the whole NPU, not to one FLM process.
 
-```bash
-sudo xrt-smi configure --pmode turbo    # default, powersaver, balanced, performance or turbo
-xrt-smi examine -r platform             # shows the current Power Mode
-```
-
-The setting applies to the whole NPU, not to one FLM process. Whether it survives a reboot or driver reload has not been checked; confirm it with `xrt-smi examine`. Measured on 2026-11-08 with `qwen3.5:9b`, an 18-token prompt, and 256 generated tokens, Turbo decoded at 9.64 tok/s versus 9.62 tok/s in Default mode, so it made no practical difference there.
+Measured on 2026-11-08 with `qwen3.5:9b`, an 18-token prompt, and 256 generated tokens, Turbo decoded at 9.64 tok/s versus 9.62 tok/s in Default mode, so it made no practical difference there.
 
 ## Model catalog and downloads
 
@@ -317,7 +303,6 @@ tests/
   fixtures/          # Controlled child processes for lifecycle tests, and a sentence of public-domain speech
 bench/               # Version-to-version FLM benchmark and its results
 examples/            # Pi provider configuration
-packaging/           # Recipe for the system's NPU driver plugin
 research/            # Notes on setups tested but not in use (Sweep Next-Edit in VS Code)
 assets/              # Launcher icon and Silero VAD weights
 ```
